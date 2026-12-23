@@ -366,6 +366,7 @@ pub fn FmtCtx.leading_comments(
         prev_end,
         allow_leading_blank,
         ctx.config.ignore_node_comment_text,
+        ctx.config.comment_line_force_space_after_slashes,
     )
 }
 
@@ -373,7 +374,15 @@ pub fn FmtCtx.leading_comments(
 pub fn FmtCtx.trailing_comment(mut ctx: FmtCtx, after_pos: u32, limit: u32) -> Option<
     dprint.blood.doc.DocId,
 > {
-    take_trailing_comment(mut ctx.arena, ctx.src, ctx.lines, mut ctx.trivia, after_pos, limit)
+    take_trailing_comment(
+        mut ctx.arena,
+        ctx.src,
+        ctx.lines,
+        mut ctx.trivia,
+        after_pos,
+        limit,
+        ctx.config.comment_line_force_space_after_slashes,
+    )
 }
 
 /// Format dangling comments inside an empty delimiter pair (`{}`, `[]`, `()`).

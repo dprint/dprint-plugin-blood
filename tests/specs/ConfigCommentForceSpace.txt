@@ -1,0 +1,24 @@
+~~ commentLine.forceSpaceAfterSlashes: true ~~
+== inserts space after // and /// while preserving banners and empty comments ==
+//--- section ---
+///Adds two numbers.
+///
+///Returns their sum.
+pub fn add(a: i64, b: i64) -> i64 {
+    //compute
+    //
+    //=== banner ===
+    a + b //trailing
+}
+
+[expect]
+//--- section ---
+/// Adds two numbers.
+///
+/// Returns their sum.
+pub fn add(a: i64, b: i64) -> i64 {
+    // compute
+    //
+    //=== banner ===
+    a + b // trailing
+}
