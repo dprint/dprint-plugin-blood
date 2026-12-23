@@ -54,6 +54,12 @@ pub enum ContractsPosition {
     NextLine,
 }
 
+@derive(Eq, Copy)
+pub enum BlankLinesBetweenItems {
+    Maintain,
+    Always,
+}
+
 pub struct FormatConfig {
     pub line_width: u32 = 100u32,
     pub use_tabs: bool = false,
@@ -62,6 +68,7 @@ pub struct FormatConfig {
     pub brace_position: BracePosition = BracePosition.SameLine,
     pub single_line_blocks: SingleLineBlocks = SingleLineBlocks.Maintain,
     pub contracts_position: ContractsPosition = ContractsPosition.Maintain,
+    pub blank_lines_between_items: BlankLinesBetweenItems = BlankLinesBetweenItems.Maintain,
     pub next_control_flow_position: NextControlFlowPosition = NextControlFlowPosition.SameLine,
     pub operator_position: OperatorPosition = OperatorPosition.NextLine,
     pub binary_expression_line_per_expression: bool = false,
@@ -144,6 +151,7 @@ pub fn resolve_config_values(
         brace_position: BracePosition.SameLine,
         single_line_blocks: SingleLineBlocks.Maintain,
         contracts_position: ContractsPosition.Maintain,
+        blank_lines_between_items: BlankLinesBetweenItems.Maintain,
         next_control_flow_position: NextControlFlowPosition.SameLine,
         operator_position: OperatorPosition.NextLine,
         binary_expression_line_per_expression: false,
@@ -210,6 +218,15 @@ pub fn resolve_config_values(
                     mut diags,
                     key,
                     "Found invalid value for 'contractsPosition'. Expected 'maintain', 'sameLine', or 'nextLine'.",
+                ),
+            }
+        } else if key == "blankLinesBetweenItems" {
+            match parse_blank_lines_between_items_value(val) {
+                Option.Some(v) => cfg.blank_lines_between_items = v,
+                Option.None => push_diag(
+                    mut diags,
+                    key,
+                    "Found invalid value for 'blankLinesBetweenItems'. Expected 'maintain' or 'always'.",
                 ),
             }
         } else if key == "nextControlFlowPosition" {
@@ -306,6 +323,8 @@ pub fn encode_config_json(cfg: FormatConfig) -> str {
     w.str(single_line_blocks_str(cfg.single_line_blocks))
     w.key("contractsPosition")
     w.str(contracts_position_str(cfg.contracts_position))
+    w.key("blankLinesBetweenItems")
+    w.str(blank_lines_between_items_str(cfg.blank_lines_between_items))
     w.key("nextControlFlowPosition")
     w.str(next_control_flow_position_str(cfg.next_control_flow_position))
     w.key("operatorPosition")
@@ -375,6 +394,13 @@ priv fn contracts_position_str(p: ContractsPosition) -> str {
         ContractsPosition.Maintain => "maintain",
         ContractsPosition.SameLine => "sameLine",
         ContractsPosition.NextLine => "nextLine",
+    }
+}
+
+priv fn blank_lines_between_items_str(v: BlankLinesBetweenItems) -> str {
+    match v {
+        BlankLinesBetweenItems.Maintain => "maintain",
+        BlankLinesBetweenItems.Always => "always",
     }
 }
 
@@ -536,6 +562,19 @@ priv fn parse_contracts_position_value(v: std.json.Value) -> Option<ContractsPos
         Option.Some(ContractsPosition.SameLine)
     } else if s == "nextLine" {
         Option.Some(ContractsPosition.NextLine)
+    } else {
+        Option.None
+    }
+}
+
+priv fn parse_blank_lines_between_items_value(v: std.json.Value) -> Option<
+    BlankLinesBetweenItems,
+> {
+    let Option.Some(s) = v.as_str() else { return Option.None }
+    if s == "maintain" {
+        Option.Some(BlankLinesBetweenItems.Maintain)
+    } else if s == "always" {
+        Option.Some(BlankLinesBetweenItems.Always)
     } else {
         Option.None
     }
