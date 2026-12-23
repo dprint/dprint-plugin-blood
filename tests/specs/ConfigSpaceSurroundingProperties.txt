@@ -1,0 +1,24 @@
+~~ spaceSurroundingProperties: false ~~
+== omits inner spaces on single-line braced property lists, rows, and patterns ==
+pub struct Point { pub x: i64, pub y: i64 }
+
+pub enum Color { Red, Green }
+
+pub bundle All = { Io, Clock }
+
+pub fn demo(a: i64) -> i64 from { a } needs { Io } fails { Err } {
+    let p = Point { x: a, y: 2 }
+    match p { Point { x, .. } => x }
+}
+
+[expect]
+pub struct Point {pub x: i64, pub y: i64}
+
+pub enum Color {Red, Green}
+
+pub bundle All = {Io, Clock}
+
+pub fn demo(a: i64) -> i64 from {a} needs {Io} fails {Err} {
+    let p = Point {x: a, y: 2}
+    match p {Point {x, ..} => x}
+}

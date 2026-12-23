@@ -300,11 +300,13 @@ pub fn fmt_ident_brace_list(mut ctx: FmtCtx, names: Vec<str>) -> dprint.blood.do
     if names.len() == 0u64 {
         return ctx.arena.text("{}")
     }
-    let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("{ ")]
+    let open = if ctx.config.space_surrounding_properties { "{ " } else { "{" }
+    let close = if ctx.config.space_surrounding_properties { " }" } else { "}" }
+    let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text(open)]
     for i in 0..names.len() {
         if i > 0u64 { parts.push(ctx.arena.text(", ")) }
         parts.push(ctx.arena.text(names[i]))
     }
-    parts.push(ctx.arena.text(" }"))
+    parts.push(ctx.arena.text(close))
     ctx.arena.concat(parts)
 }
