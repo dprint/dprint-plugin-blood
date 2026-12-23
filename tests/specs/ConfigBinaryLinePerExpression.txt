@@ -1,0 +1,22 @@
+~~ binaryExpression.linePerExpression: true, lineWidth: 40 ~~
+== wrapped binary expressions put every operand on its own line ==
+pub fn calc(alpha: i64, beta: i64, gamma: i64, delta: i64) -> i64 {
+    let short = alpha + beta
+    alpha + beta + gamma + delta + alpha + beta
+}
+
+[expect]
+pub fn calc(
+    alpha: i64,
+    beta: i64,
+    gamma: i64,
+    delta: i64,
+) -> i64 {
+    let short = alpha + beta
+    alpha
+        + beta
+        + gamma
+        + delta
+        + alpha
+        + beta
+}

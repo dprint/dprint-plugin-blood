@@ -803,7 +803,11 @@ priv fn fmt_binary_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.b
     for j in 1..fill_parts.len() {
         indented_parts.push(ctx.arena.indent(fill_parts[j]))
     }
-    ctx.arena.fill(indented_parts)
+    if ctx.config.binary_expression_line_per_expression {
+        ctx.arena.group(ctx.arena.concat(indented_parts))
+    } else {
+        ctx.arena.fill(indented_parts)
+    }
 }
 
 priv struct BinOpComments {
