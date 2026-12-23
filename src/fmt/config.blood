@@ -43,6 +43,7 @@ pub struct FormatConfig {
     pub next_control_flow_position: NextControlFlowPosition = NextControlFlowPosition.SameLine,
     pub operator_position: OperatorPosition = OperatorPosition.NextLine,
     pub binary_expression_line_per_expression: bool = false,
+    pub member_expression_line_per_expression: bool = false,
     pub trailing_commas: TrailingCommas = TrailingCommas.OnlyMultiLine,
     pub ignore_node_comment_text: str = "dprint-ignore",
     pub ignore_file_comment_text: str = "dprint-ignore-file",
@@ -118,6 +119,7 @@ pub fn resolve_config_values(
         next_control_flow_position: NextControlFlowPosition.SameLine,
         operator_position: OperatorPosition.NextLine,
         binary_expression_line_per_expression: false,
+        member_expression_line_per_expression: false,
         trailing_commas: TrailingCommas.OnlyMultiLine,
         ignore_node_comment_text: "dprint-ignore",
         ignore_file_comment_text: "dprint-ignore-file",
@@ -183,6 +185,11 @@ pub fn resolve_config_values(
                 Option.Some(v) => cfg.binary_expression_line_per_expression = v,
                 Option.None => push_diag(mut diags, key, "Expected a boolean."),
             }
+        } else if key == "memberExpression.linePerExpression" {
+            match parse_bool_value(val) {
+                Option.Some(v) => cfg.member_expression_line_per_expression = v,
+                Option.None => push_diag(mut diags, key, "Expected a boolean."),
+            }
         } else if key == "trailingCommas" {
             match parse_trailing_commas_value(val) {
                 Option.Some(v) => cfg.trailing_commas = v,
@@ -226,6 +233,7 @@ pub fn encode_config_json(cfg: FormatConfig) -> str {
     w.key("operatorPosition")
     w.str(operator_position_str(cfg.operator_position))
     w.field_bool("binaryExpression.linePerExpression", cfg.binary_expression_line_per_expression)
+    w.field_bool("memberExpression.linePerExpression", cfg.member_expression_line_per_expression)
     w.key("trailingCommas")
     w.str(trailing_commas_str(cfg.trailing_commas))
     w.key("ignoreNodeCommentText")

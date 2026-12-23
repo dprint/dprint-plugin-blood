@@ -58,7 +58,8 @@
     "description": "Wrapping and operator placement for expressions.",
     "properties": [
       "operatorPosition",
-      "binaryExpression.linePerExpression"
+      "binaryExpression.linePerExpression",
+      "memberExpression.linePerExpression"
     ]
   }, {
     "title": "Punctuation",
@@ -205,6 +206,18 @@
           "    fifth_computed_value: i64,",
           ") -> i64 {",
           "    first_computed_value + second_computed_value + third_computed_value + fourth_computed_value + fifth_computed_value",
+          "}"
+        ]
+      }
+    },
+    "memberExpression.linePerExpression": {
+      "description": "Whether to place each chained method call on its own line when a multi-step call chain exceeds `lineWidth`.",
+      "default": false,
+      "type": "boolean",
+      "x-example": {
+        "input": [
+          "pub fn pipeline(values: Vec<i64>) -> i64 {",
+          "    values.iter().filter(|x| x > 0).map(|x| x * 2).filter(|x| x < 100).map(|x| x + 1).fold(0, |acc, x| acc + x)",
           "}"
         ]
       }

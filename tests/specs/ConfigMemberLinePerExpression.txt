@@ -1,0 +1,28 @@
+~~ memberExpression.linePerExpression: true, lineWidth: 45 ~~
+== wrapped fluent method chains place each call on its own line ==
+pub fn run(items: Vec<i64>) -> i64 {
+    let quick = items.len().to_i64()
+    items.iter().filter(|x| x > 0).map(|x| x * 2).sum()
+}
+
+[expect]
+pub fn run(items: Vec<i64>) -> i64 {
+    let quick = items.len().to_i64()
+    items
+        .iter()
+        .filter(|x| x > 0)
+        .map(|x| x * 2)
+        .sum()
+}
+
+== uppercase member names never break before dot ==
+pub fn wrap(x: i64) -> Option<i64> {
+    Option.Some(x).map(|v| v + 1).map(|v| v * 2)
+}
+
+[expect]
+pub fn wrap(x: i64) -> Option<i64> {
+    Option.Some(x)
+        .map(|v| v + 1)
+        .map(|v| v * 2)
+}

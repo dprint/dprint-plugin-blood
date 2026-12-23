@@ -41,6 +41,7 @@ To add configuration, specify a `"blood"` key in your `dprint.json`:
 | `nextControlFlowPosition`            | `"sameLine"`           | `"sameLine"` or `"nextLine"` for `else` and `catch`.                          |
 | `operatorPosition`                   | `"nextLine"`           | `"nextLine"` or `"sameLine"` for wrapped binary operators.                    |
 | `binaryExpression.linePerExpression` | `false`                | Place every operand of a wrapped binary expression on its own line.           |
+| `memberExpression.linePerExpression` | `false`                | Place each method call in a wrapped fluent chain on its own line.             |
 | `trailingCommas`                     | `"onlyMultiLine"`      | `"never"`, `"always"`, or `"onlyMultiLine"`.                                  |
 | `ignoreNodeCommentText`              | `"dprint-ignore"`      | Leading comment directive to leave the next item, member, or statement as-is. |
 | `ignoreFileCommentText`              | `"dprint-ignore-file"` | Top-of-file comment directive to skip formatting the entire file.             |

@@ -990,6 +990,7 @@ priv fn fmt_dot_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.bloo
     let base_doc = fmt_expr(mut ctx, cur)
     let parts: Vec<dprint.blood.doc.DocId> = [base_doc]
     let force_chain_break = false
+    let breakable_steps: u64 = 0u64
 
     // check if any lowercase step originally broke before `.`
     let idx = steps.len()
@@ -1003,13 +1004,17 @@ priv fn fmt_dot_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.bloo
             ..
         } {
             let rhi = ctx.tree.exprs[recv.index()].span.hi
-            if member_can_break_before_dot(member, ctx.src, rhi + 1u32)
-                && slice_has_newline(ctx.src, rhi, member_hi) {
-                force_chain_break = true
+            if member_can_break_before_dot(member, ctx.src, rhi + 1u32) {
+                breakable_steps = breakable_steps + 1u64
+                if slice_has_newline(ctx.src, rhi, member_hi) {
+                    force_chain_break = true
+                }
             }
         }
     }
     if ctx.flat_only { force_chain_break = false }
+    let use_soft_chain = !ctx.flat_only && !force_chain_break
+        && ctx.config.member_expression_line_per_expression && breakable_steps >= 2u64
 
     let k = steps.len()
     let prev_hi = ctx.tree.exprs[cur.index()].span.hi
@@ -1038,6 +1043,8 @@ priv fn fmt_dot_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.bloo
             step_parts.push(ctx.arena.hard_line())
         } else if can_break && force_chain_break {
             step_parts.push(ctx.arena.hard_line())
+        } else if can_break && use_soft_chain {
+            step_parts.push(ctx.arena.soft_line())
         }
         step_parts.push(ctx.arena.text("."))
         step_parts.push(ctx.member_ident_doc(member, dot_sp.hi))
@@ -1048,7 +1055,7 @@ priv fn fmt_dot_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.bloo
         }
         step_parts.push(fmt_call_args_and_trailing(mut ctx, raw_step, args, after_head, step_sp.hi))
         let sdoc = ctx.arena.concat(step_parts)
-        if can_break && (force_chain_break || lead.has_any) {
+        if can_break && (force_chain_break || use_soft_chain || lead.has_any) {
             parts.push(ctx.arena.indent(sdoc))
         } else {
             parts.push(sdoc)
@@ -1056,7 +1063,8 @@ priv fn fmt_dot_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.bloo
         prev_hi = step_sp.hi
     }
 
-    ctx.arena.concat(parts)
+    let res = ctx.arena.concat(parts)
+    if use_soft_chain { ctx.arena.group(res) } else { res }
 }
 
 priv fn member_can_break_before_dot(name: str, src: str, after_dot_lo: u32) -> bool {
