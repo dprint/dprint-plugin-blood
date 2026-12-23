@@ -48,6 +48,12 @@
       "bracePosition"
     ]
   }, {
+    "title": "Control Flow",
+    "description": "Placement of chained control-flow keywords.",
+    "properties": [
+      "nextControlFlowPosition"
+    ]
+  }, {
     "title": "Punctuation",
     "description": "Whether to use trailing commas in comma-separated lists.",
     "properties": [
@@ -124,6 +130,31 @@
           "    b: i64,",
           ") -> i64 {",
           "    a + b",
+          "}"
+        ]
+      }
+    },
+    "nextControlFlowPosition": {
+      "description": "Where to place the next control-flow keyword (`else`, `catch`) after a closing brace.",
+      "type": "string",
+      "default": "sameLine",
+      "oneOf": [{
+        "const": "sameLine",
+        "description": "Places `else` and `catch` on the same line as the closing brace."
+      }, {
+        "const": "nextLine",
+        "description": "Places `else` and `catch` on the next line."
+      }],
+      "x-example": {
+        "input": [
+          "pub fn check(x: i64) -> i64 {",
+          "    if x > 0 {",
+          "        1",
+          "    } else if x < 0 {",
+          "        -1",
+          "    } else {",
+          "        0",
+          "    }",
           "}"
         ]
       }

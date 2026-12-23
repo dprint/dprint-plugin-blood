@@ -1,0 +1,49 @@
+~~ nextControlFlowPosition: nextLine ~~
+== if/else, try/catch, for/else, and let/else put keyword on next line ==
+pub fn demo(x: i64, xs: [i64], opt: Option<i64>) -> i64 {
+    let Option.Some(v) = opt else {
+        return 0
+    }
+    if x > 0 {
+        1
+    } else if x < 0 {
+        -1
+    } else {
+        for item in xs {
+            if item == v { break item }
+        } else {
+            try {
+                v
+            } catch {
+                _ => 0,
+            }
+        }
+    }
+}
+
+[expect]
+pub fn demo(x: i64, xs: [i64], opt: Option<i64>) -> i64 {
+    let Option.Some(v) = opt
+    else {
+        return 0
+    }
+    if x > 0 {
+        1
+    }
+    else if x < 0 {
+        -1
+    }
+    else {
+        for item in xs {
+            if item == v { break item }
+        }
+        else {
+            try {
+                v
+            }
+            catch {
+                _ => 0,
+            }
+        }
+    }
+}

@@ -213,7 +213,7 @@ priv fn fmt_flat_stmt(mut ctx: FmtCtx, st: FlatStmt) -> dprint.blood.doc.DocId {
                 if otherwise is Option.Some(else_blk) {
                     let is_empty = is_empty_block_expr(ctx, else_blk)
                     let blk_doc = fmt_block(mut ctx, else_blk, ctx.force_brace_multiline())
-                    parts.push(ctx.arena.text(" "))
+                    parts.push(ctx.next_control_flow_sep())
                     parts.push(ctx.attach_brace(ctx.arena.text("else"), blk_doc, is_empty))
                 }
             }

@@ -195,6 +195,15 @@ pub fn FmtCtx.attach_brace(
     }
 }
 
+/// Separator before a following `else` or `catch` control-flow keyword.
+pub fn FmtCtx.next_control_flow_sep(mut ctx: FmtCtx) -> dprint.blood.doc.DocId {
+    if !ctx.flat_only && (ctx.config.next_control_flow_position is NextControlFlowPosition.NextLine) {
+        ctx.arena.hard_line()
+    } else {
+        ctx.arena.text(" ")
+    }
+}
+
 /// Trailing comma doc honoring `config.trailing_commas` (and `required` for 1-element tuples).
 pub fn FmtCtx.trailing_comma_doc(mut ctx: FmtCtx, required: bool) -> dprint.blood.doc.DocId {
     if required {

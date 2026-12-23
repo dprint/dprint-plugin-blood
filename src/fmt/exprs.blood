@@ -424,7 +424,7 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
                 ctx.force_brace_multiline(),
             )
             let catch_part = ctx.attach_brace(ctx.arena.text("catch"), arms_doc, false)
-            ctx.arena.triple(try_part, ctx.arena.text(" "), catch_part)
+            ctx.arena.triple(try_part, ctx.next_control_flow_sep(), catch_part)
         },
         blood.SurfaceExprKind.For { pat, ty, access, start, end, body, otherwise } => {
             let hparts: Vec<dprint.blood.doc.DocId> = [
@@ -458,7 +458,7 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
                 let eb_empty = is_empty_block_expr(ctx, eb)
                 let eb_doc = fmt_block(mut ctx, eb, ctx.force_brace_multiline())
                 let else_part = ctx.attach_brace(ctx.arena.text("else"), eb_doc, eb_empty)
-                ctx.arena.triple(for_part, ctx.arena.text(" "), else_part)
+                ctx.arena.triple(for_part, ctx.next_control_flow_sep(), else_part)
             } else {
                 for_part
             }
@@ -1407,7 +1407,7 @@ priv fn fmt_if_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood
             first = false
             ctx.arena.pair(ctx.arena.text("if "), cond_doc)
         } else {
-            parts.push(ctx.arena.text(" "))
+            parts.push(ctx.next_control_flow_sep())
             ctx.arena.pair(ctx.arena.text("else if "), cond_doc)
         }
         let keep_same_line = if_cond_requires_same_line_brace(ctx.tree, cond)
@@ -1429,7 +1429,7 @@ priv fn fmt_if_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood
                     cur = eb
                     continue
                 }
-                parts.push(ctx.arena.text(" "))
+                parts.push(ctx.next_control_flow_sep())
                 let eb_empty = is_empty_block_expr(ctx, eb)
                 let eb_doc = fmt_block(mut ctx, eb, ctx.force_brace_multiline())
                 parts.push(ctx.attach_brace(ctx.arena.text("else"), eb_doc, eb_empty))
