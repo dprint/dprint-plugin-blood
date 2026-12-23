@@ -1,0 +1,28 @@
+~~ singleLineBlocks: never ~~
+== expands single-line blocks and brace closures to multi-line ==
+pub fn add(a: i64, b: i64) -> i64 { a + b }
+
+pub fn empty() {}
+
+pub fn check(x: i64) -> i64 {
+    let f = { v => v + 1 }
+    if x > 0 { f(x) } else { 0 }
+}
+
+[expect]
+pub fn add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+pub fn empty() {}
+
+pub fn check(x: i64) -> i64 {
+    let f = { v =>
+        v + 1
+    }
+    if x > 0 {
+        f(x)
+    } else {
+        0
+    }
+}

@@ -34,12 +34,20 @@ pub enum OperatorPosition {
     SameLine,
 }
 
+@derive(Eq, Copy)
+pub enum SingleLineBlocks {
+    Maintain,
+    Never,
+    Prefer,
+}
+
 pub struct FormatConfig {
     pub line_width: u32 = 100u32,
     pub use_tabs: bool = false,
     pub indent_width: u8 = 4u8,
     pub new_line_kind: NewLineKind = NewLineKind.Auto,
     pub brace_position: BracePosition = BracePosition.SameLine,
+    pub single_line_blocks: SingleLineBlocks = SingleLineBlocks.Maintain,
     pub next_control_flow_position: NextControlFlowPosition = NextControlFlowPosition.SameLine,
     pub operator_position: OperatorPosition = OperatorPosition.NextLine,
     pub binary_expression_line_per_expression: bool = false,
@@ -118,6 +126,7 @@ pub fn resolve_config_values(
         indent_width: g_indent_width ?? 4u8,
         new_line_kind: g_new_line ?? NewLineKind.Auto,
         brace_position: BracePosition.SameLine,
+        single_line_blocks: SingleLineBlocks.Maintain,
         next_control_flow_position: NextControlFlowPosition.SameLine,
         operator_position: OperatorPosition.NextLine,
         binary_expression_line_per_expression: false,
@@ -164,6 +173,15 @@ pub fn resolve_config_values(
                     mut diags,
                     key,
                     "Found invalid value for 'bracePosition'. Expected 'sameLine', 'nextLine', or 'sameLineUnlessHanging'.",
+                ),
+            }
+        } else if key == "singleLineBlocks" {
+            match parse_single_line_blocks_value(val) {
+                Option.Some(v) => cfg.single_line_blocks = v,
+                Option.None => push_diag(
+                    mut diags,
+                    key,
+                    "Found invalid value for 'singleLineBlocks'. Expected 'maintain', 'never', or 'prefer'.",
                 ),
             }
         } else if key == "nextControlFlowPosition" {
@@ -242,6 +260,8 @@ pub fn encode_config_json(cfg: FormatConfig) -> str {
     w.str(newline_kind_str(cfg.new_line_kind))
     w.key("bracePosition")
     w.str(brace_position_str(cfg.brace_position))
+    w.key("singleLineBlocks")
+    w.str(single_line_blocks_str(cfg.single_line_blocks))
     w.key("nextControlFlowPosition")
     w.str(next_control_flow_position_str(cfg.next_control_flow_position))
     w.key("operatorPosition")
@@ -289,6 +309,14 @@ priv fn brace_position_str(bp: BracePosition) -> str {
         BracePosition.SameLine => "sameLine",
         BracePosition.NextLine => "nextLine",
         BracePosition.SameLineUnlessHanging => "sameLineUnlessHanging",
+    }
+}
+
+priv fn single_line_blocks_str(v: SingleLineBlocks) -> str {
+    match v {
+        SingleLineBlocks.Maintain => "maintain",
+        SingleLineBlocks.Never => "never",
+        SingleLineBlocks.Prefer => "prefer",
     }
 }
 
@@ -417,6 +445,19 @@ priv fn parse_brace_position_value(v: std.json.Value) -> Option<BracePosition> {
         Option.Some(BracePosition.NextLine)
     } else if s == "sameLineUnlessHanging" {
         Option.Some(BracePosition.SameLineUnlessHanging)
+    } else {
+        Option.None
+    }
+}
+
+priv fn parse_single_line_blocks_value(v: std.json.Value) -> Option<SingleLineBlocks> {
+    let Option.Some(s) = v.as_str() else { return Option.None }
+    if s == "maintain" {
+        Option.Some(SingleLineBlocks.Maintain)
+    } else if s == "never" {
+        Option.Some(SingleLineBlocks.Never)
+    } else if s == "prefer" {
+        Option.Some(SingleLineBlocks.Prefer)
     } else {
         Option.None
     }

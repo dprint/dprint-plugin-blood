@@ -135,6 +135,7 @@ Deno.test("wasm module has zero host imports and valid schema v4 metadata", () =
   assertEq(resolved.useTabs, false, "Default useTabs");
   assertEq(resolved.newLineKind, "auto", "Default newLineKind");
   assertEq(resolved.bracePosition, "sameLine", "Default bracePosition");
+  assertEq(resolved.singleLineBlocks, "maintain", "Default singleLineBlocks");
   assertEq(resolved.nextControlFlowPosition, "sameLine", "Default nextControlFlowPosition");
   assertEq(resolved.operatorPosition, "nextLine", "Default operatorPosition");
   assertEq(
@@ -167,6 +168,7 @@ Deno.test("config diagnostics, global fallbacks, and override config", () => {
   plugin.registerConfig(2, {
     trailingCommas: "bogus",
     bracePosition: "bogus",
+    singleLineBlocks: "bogus",
     nextControlFlowPosition: "bogus",
     operatorPosition: "bogus",
     "binaryExpression.linePerExpression": "bogus",
@@ -182,7 +184,7 @@ Deno.test("config diagnostics, global fallbacks, and override config", () => {
   assertEq(resolved.lineWidth, 80, "Global lineWidth fallback");
   assertEq(resolved.useTabs, true, "Global useTabs fallback");
   const diags = plugin.configDiagnostics(2);
-  assertEq(diags.length, 9, `Expected 9 diagnostics, got: ${JSON.stringify(diags)}`);
+  assertEq(diags.length, 10, `Expected 10 diagnostics, got: ${JSON.stringify(diags)}`);
 
   const formatted = plugin.formatText(2, "test.blood", "pub fn f() {\n    1\n}\n", {
     overrideConfig: { useTabs: false, indentWidth: 2 },

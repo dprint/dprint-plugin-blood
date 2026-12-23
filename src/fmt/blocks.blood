@@ -80,8 +80,13 @@ pub fn fmt_block(
         return ctx.empty_delimited("{", "}", open_hi, close_lo)
     }
 
-    let is_single_tail = stmts.len() == 1u64 && !force_multiline
-        && !slice_has_newline(ctx.src, open_hi, close_lo) && !ctx.trivia.has_before(close_lo)
+    let allow_single = match ctx.config.single_line_blocks {
+        SingleLineBlocks.Never => ctx.flat_only,
+        SingleLineBlocks.Maintain => !slice_has_newline(ctx.src, open_hi, close_lo),
+        SingleLineBlocks.Prefer => true,
+    }
+    let is_single_tail = stmts.len() == 1u64 && !force_multiline && allow_single
+        && !ctx.trivia.has_before(close_lo)
         && (match stmts[0u64] {
             FlatStmt.Expr { .. } => true,
             _ => false,
@@ -92,7 +97,10 @@ pub fn fmt_block(
         let tail_doc = fmt_expr(mut ctx, tail_id)
         // `..$stmts` in a single-line block requires a terminating `;` per `parse_brace_rest`
         let is_splice_list = ctx.tree.exprs[tail_id.index()].kind is blood.SurfaceExprKind.SpliceList
-        let tail_full = if is_splice_list { ctx.arena.pair(tail_doc, ctx.arena.text(";")) } else {
+        let tail_full = if is_splice_list {
+            let flat_semi = ctx.arena.if_break(dprint.blood.doc.EMPTY_DOC, ctx.arena.text(";"))
+            ctx.arena.pair(tail_doc, flat_semi)
+        } else {
             tail_doc
         }
         let inner = ctx.arena.indent(ctx.arena.pair(ctx.arena.line(), tail_full))
