@@ -90,7 +90,21 @@ pub fn fmt_block(
 
     if is_single_tail {
         let FlatStmt.Expr { id: tail_id } = stmts[0u64] else { return ctx.arena.text("{}") }
-        let tail_full = fmt_single_block_tail(mut ctx, tail_id)
+        let tail_doc = fmt_expr(mut ctx, tail_id)
+        // `..$stmts` in a single-line block requires a terminating `;` per `parse_brace_rest`
+        let is_splice_list = ctx.tree.exprs[tail_id.index()].kind is blood.SurfaceExprKind.SpliceList
+        let tail_full = if is_splice_list {
+            let semi = if ctx.prefer_semi() {
+                ctx.arena.text(";")
+            } else {
+                ctx.arena.if_break(dprint.blood.doc.EMPTY_DOC, ctx.arena.text(";"))
+            }
+            ctx.arena.pair(tail_doc, semi)
+        } else if ctx.prefer_semi() && !ctx.flat_only && expr_is_stmt_like(ctx.tree, tail_id) {
+            ctx.arena.pair(tail_doc, ctx.arena.text(";"))
+        } else {
+            tail_doc
+        }
         let inner = ctx.arena.indent(ctx.arena.pair(ctx.arena.line(), tail_full))
         let body = ctx.arena.concat(
             [ctx.arena.text("{"), inner, ctx.arena.line(), ctx.arena.text("}")],
@@ -188,7 +202,8 @@ pub fn fmt_stmt_list(
 
         let sdoc = fmt_flat_stmt(mut ctx, st)
         parts.push(sdoc)
-        if need_semi {
+        let emit_semi = need_semi || (ctx.prefer_semi() && stmt_prefers_semi(ctx.tree, st, is_last))
+        if emit_semi {
             parts.push(ctx.arena.text(";"))
         }
         if ctx.trailing_comment(shi, next_limit) is Option.Some(tc) {
@@ -366,6 +381,60 @@ priv fn stmt_ignore_end(ctx: FmtCtx, shi: u32, limit: u32) -> u32 {
         }
     }
     shi
+}
+
+/// Whether an expression ends syntactically with a braced block (so `semiColons: "prefer"` omits `;`).
+pub fn expr_ends_in_block(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
+    let raw = id.index().to_u32()
+    if tree.notes.expr_parens.lookup(raw) is Option.Some { return false }
+    if tree.notes.postfix_catches.lookup(raw) is Option.Some { return false }
+    if tree.notes.compound_assigns.lookup(raw) is Option.Some { return false }
+    match tree.exprs[id.index()].kind {
+        blood.SurfaceExprKind.Block { .. }
+        | blood.SurfaceExprKind.If { .. }
+        | blood.SurfaceExprKind.Match { .. }
+        | blood.SurfaceExprKind.QuoteMatch { .. }
+        | blood.SurfaceExprKind.Try { .. }
+        | blood.SurfaceExprKind.For { .. }
+        | blood.SurfaceExprKind.TailLoop { .. }
+        | blood.SurfaceExprKind.While { .. }
+        | blood.SurfaceExprKind.Scope { .. }
+        | blood.SurfaceExprKind.Fork { .. }
+        | blood.SurfaceExprKind.WithTimeout { .. }
+        | blood.SurfaceExprKind.Provide { .. } => true,
+        _ => false,
+    }
+}
+
+priv fn expr_is_stmt_like(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
+    let raw = id.index().to_u32()
+    if tree.notes.expr_parens.lookup(raw) is Option.Some { return false }
+    if tree.notes.compound_assigns.lookup(raw) is Option.Some { return true }
+    match tree.exprs[id.index()].kind {
+        blood.SurfaceExprKind.Assign { .. }
+        | blood.SurfaceExprKind.Return { .. }
+        | blood.SurfaceExprKind.Break { .. }
+        | blood.SurfaceExprKind.Recur { .. }
+        | blood.SurfaceExprKind.Fail { .. }
+        | blood.SurfaceExprKind.Assert { .. }
+        | blood.SurfaceExprKind.SpliceList { .. } => true,
+        _ => false,
+    }
+}
+
+priv fn stmt_prefers_semi(tree: blood.Surface, st: FlatStmt, is_last: bool) -> bool {
+    match st {
+        FlatStmt.LetName { .. } => true,
+        FlatStmt.LetPat { is_assert, otherwise, .. } => is_assert || otherwise is Option.None,
+        FlatStmt.Defer { action, .. } => !expr_ends_in_block(tree, action),
+        FlatStmt.Expr { id } => {
+            if is_last {
+                expr_is_stmt_like(tree, id)
+            } else {
+                !expr_ends_in_block(tree, id)
+            }
+        },
+    }
 }
 
 /// Blood statement semicolon disambiguation rules matching `compiler/syntax/parse/control.blood`.
