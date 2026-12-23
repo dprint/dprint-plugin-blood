@@ -266,6 +266,13 @@ pub fn FmtCtx.next_control_flow_sep(
     }
 }
 
+/// Whether an explicit source newline in `[lo, hi)` should force a delimited list multi-line.
+/// Returns `false` when `config.prefer_single_line` is enabled so lists collapse when they fit.
+pub fn FmtCtx.list_has_forced_break(ctx: FmtCtx, lo: u32, hi: u32) -> bool {
+    if ctx.config.prefer_single_line { return false }
+    slice_has_newline(ctx.src, lo, hi)
+}
+
 /// Trailing comma doc honoring `config.trailing_commas` (and `required` for 1-element tuples).
 pub fn FmtCtx.trailing_comma_doc(mut ctx: FmtCtx, required: bool) -> dprint.blood.doc.DocId {
     if required {

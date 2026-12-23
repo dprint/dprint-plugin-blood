@@ -148,7 +148,7 @@ pub fn fmt_type_args(
         trails.push(trail)
         prev_end = asp.hi
     }
-    let force_break = slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "<",
         ">",
@@ -191,7 +191,7 @@ priv fn fmt_type_tuple(
         trails.push(trail)
         prev_end = tsp.hi
     }
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     // 1-element tuple types `(T,)` always keep their trailing comma
     let req_comma = items.len() == 1u64
     ctx.finish_comma_list(

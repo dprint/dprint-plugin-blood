@@ -66,7 +66,8 @@
     "description": "Trailing commas and spacing inside single-line braced lists.",
     "properties": [
       "trailingCommas",
-      "spaceSurroundingProperties"
+      "spaceSurroundingProperties",
+      "preferSingleLine"
     ]
   }, {
     "title": "Comments",
@@ -233,6 +234,29 @@
           "",
           "pub fn make() -> Point needs { Io } fails { Err } {",
           "    Point { x: 1, y: 2 }",
+          "}"
+        ]
+      }
+    },
+    "preferSingleLine": {
+      "description": "Whether to collapse multi-line comma-separated lists (structs, enums, parameters, arguments, arrays, tuples, patterns, match arms) onto a single line when they fit within `lineWidth`.",
+      "default": false,
+      "type": "boolean",
+      "x-example": {
+        "input": [
+          "pub struct Point {",
+          "    pub x: i64,",
+          "    pub y: i64,",
+          "}",
+          "",
+          "pub fn make(",
+          "    x: i64,",
+          "    y: i64,",
+          ") -> Point {",
+          "    Point {",
+          "        x,",
+          "        y,",
+          "    }",
           "}"
         ]
       }

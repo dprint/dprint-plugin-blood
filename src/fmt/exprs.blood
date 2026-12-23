@@ -75,7 +75,7 @@ priv fn fmt_expr_parens(
     let trail = ctx.leading_comments(close_lo, inner_lo, true)
     let multiline = !ctx.flat_only
         && (has_comments || lead.has_any || trail.has_any
-            || slice_has_newline(ctx.src, open_hi, inner_lo))
+            || ctx.list_has_forced_break(open_hi, inner_lo))
 
     if !multiline {
         return ctx.arena.triple(ctx.arena.text("("), inner, ctx.arena.text(")"))
@@ -1445,7 +1445,7 @@ priv fn fmt_arg_list(
         prev_end = vsp.hi
     }
 
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         open_str,
         close_str,
@@ -1687,7 +1687,7 @@ priv fn fmt_construct(
         trails.push(trail)
     }
 
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open.hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open.hi, entries[0u64].lo)
     let brace_doc = ctx.finish_comma_list(
         "{",
         "}",
@@ -1771,7 +1771,7 @@ priv fn fmt_expr_list_bounds(
         prev_end = isp.hi
     }
     let force_break = extra_force_break
-        || (entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo))
+        || (entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo))
     ctx.finish_comma_list(
         open_str,
         close_str,
@@ -1936,7 +1936,7 @@ priv fn fmt_match_arms(
         trails.push(trail)
     }
 
-    let force_break = extra_force_break || slice_has_newline(ctx.src, open.hi, close_lo)
+    let force_break = extra_force_break || ctx.list_has_forced_break(open.hi, close_lo)
     ctx.finish_comma_list(
         "{",
         "}",
@@ -2024,7 +2024,7 @@ priv fn fmt_quote_match(
     }
 
     let is_empty = arms.len() == 0u64 && !ctx.trivia.has_before(close_lo)
-    let force_break = ctx.force_brace_multiline() || slice_has_newline(ctx.src, open.hi, close_lo)
+    let force_break = ctx.force_brace_multiline() || ctx.list_has_forced_break(open.hi, close_lo)
     let arms_doc = ctx.finish_comma_list(
         "{",
         "}",

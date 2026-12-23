@@ -43,6 +43,7 @@ To add configuration, specify a `"blood"` key in your `dprint.json`:
 | `binaryExpression.linePerExpression` | `false`                | Place every operand of a wrapped binary expression on its own line.                |
 | `memberExpression.linePerExpression` | `false`                | Place each step in a wrapped member or call chain on its own line.                 |
 | `spaceSurroundingProperties`         | `true`                 | Add spaces inside single-line braced property/item lists (`{ x: 1 }` vs `{x: 1}`). |
+| `preferSingleLine`                   | `false`                | Collapse multi-line lists onto a single line when they fit within `lineWidth`.     |
 | `trailingCommas`                     | `"onlyMultiLine"`      | `"never"`, `"always"`, or `"onlyMultiLine"`.                                       |
 | `ignoreNodeCommentText`              | `"dprint-ignore"`      | Leading comment directive to leave the next item, member, or statement as-is.      |
 | `ignoreFileCommentText`              | `"dprint-ignore-file"` | Top-of-file comment directive to skip formatting the entire file.                  |

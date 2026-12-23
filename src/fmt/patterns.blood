@@ -157,7 +157,7 @@ priv fn fmt_pat_braced_fields(
         trails.push(trail)
     }
 
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     // trailing comma after `..` is omitted in flat mode and governed by config in multi-line mode
     let req_comma = false
     let trailing_ok = !rest
@@ -249,7 +249,7 @@ priv fn fmt_pat_positional_fields(
         trails.push(trail)
         prev_end = psp.hi
     }
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "(",
         ")",
@@ -292,7 +292,7 @@ priv fn fmt_pat_tuple(
         trails.push(trail)
         prev_end = psp.hi
     }
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     // 1-element tuple patterns `(x,)` always keep their trailing comma
     let req_comma = items.len() == 1u64
     ctx.finish_comma_list(
