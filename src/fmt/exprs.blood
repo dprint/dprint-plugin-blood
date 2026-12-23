@@ -695,18 +695,20 @@ priv fn find_braced_hole_close(src: str, expr_hi: u32, max_hi: u32) -> u32 {
     expr_hi
 }
 
-/// Format a left-associative binary operator chain using `Fill` so long expressions wrap cleanly
-/// with leading operators on continuation lines (`+ beta + gamma`, always spaced `- rhs` / `| rhs`).
+/// Format a left-associative binary operator chain using `Fill`, honoring `config.operator_position`.
 priv fn fmt_binary_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
     let operands: Vec<blood.SurfaceExprId> = Vec.new<blood.SurfaceExprId>()
     let ops: Vec<std.meta.BinOp> = Vec.new<std.meta.BinOp>()
     collect_binary_chain(ctx.tree, root, true, mut operands, mut ops)
 
     let first_doc = fmt_expr(mut ctx, operands[0u64])
-    let fill_parts: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(
-        operands.len() * 2u64,
-    )
-    let tail_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    if ops.len() == 0u64 {
+        return first_doc
+    }
+
+    let op_strs: Vec<str> = Vec.with_capacity<str>(ops.len())
+    let rhs_docs: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(ops.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(ops.len())
     let has_comments = false
     let prev_hi = ctx.tree.exprs[operands[0u64].index()].span.hi
 
@@ -714,47 +716,69 @@ priv fn fmt_binary_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.b
         let next_id = operands[i + 1u64]
         let next_lo = ctx.tree.exprs[next_id.index()].span.lo
         let lead = ctx.leading_comments(next_lo, prev_hi, false)
-        let op_str = blood.pratt_binop_spelling(ops[i])
-        let rhs_doc = fmt_expr(mut ctx, next_id)
-
-        if lead.has_any {
-            has_comments = true
-            let c_parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.hard_line()]
-            for d in lead.docs { c_parts.push(d) }
-            c_parts.push(ctx.arena.hard_line())
-            c_parts.push(ctx.arena.text_owned("${op_str} "))
-            c_parts.push(rhs_doc)
-            tail_parts.push(ctx.arena.concat(c_parts))
-        } else {
-            let op_rhs = ctx.arena.pair(ctx.arena.text_owned("${op_str} "), rhs_doc)
-            if has_comments {
-                tail_parts.push(ctx.arena.pair(ctx.arena.line(), op_rhs))
-            } else {
-                if fill_parts.len() == 0u64 {
-                    fill_parts.push(first_doc)
-                }
-                fill_parts.push(ctx.arena.line())
-                fill_parts.push(op_rhs)
-            }
-        }
+        if lead.has_any { has_comments = true }
+        op_strs.push(blood.pratt_binop_spelling(ops[i]))
+        rhs_docs.push(fmt_expr(mut ctx, next_id))
+        leads.push(move lead)
         prev_hi = ctx.tree.exprs[next_id.index()].span.hi
     }
 
+    let same_line = ctx.config.operator_position is OperatorPosition.SameLine
+
     if has_comments {
-        // comments force a multi-line indented continuation chain
-        let prefix = if fill_parts.len() > 0u64 {
-            ctx.arena.indent(ctx.arena.fill(fill_parts))
+        let head = if same_line {
+            ctx.arena.pair(first_doc, ctx.arena.text_owned(" ${op_strs[0u64]}"))
         } else {
             first_doc
         }
+        let tail_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+        for i in 0..ops.len() {
+            let lead = leads[i]
+            if lead.has_any {
+                tail_parts.push(ctx.arena.hard_line())
+                for d in lead.docs { tail_parts.push(d) }
+                tail_parts.push(ctx.arena.hard_line())
+            } else {
+                tail_parts.push(ctx.arena.hard_line())
+            }
+            if same_line {
+                tail_parts.push(rhs_docs[i])
+                if i + 1u64 < ops.len() {
+                    tail_parts.push(ctx.arena.text_owned(" ${op_strs[i + 1u64]}"))
+                }
+            } else {
+                tail_parts.push(ctx.arena.text_owned("${op_strs[i]} "))
+                tail_parts.push(rhs_docs[i])
+            }
+        }
         let rest = ctx.arena.indent(ctx.arena.concat(tail_parts))
-        return ctx.arena.group_broken(ctx.arena.pair(prefix, rest))
+        return ctx.arena.group_broken(ctx.arena.pair(head, rest))
+    }
+
+    let fill_parts: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(
+        operands.len() * 2u64,
+    )
+    if same_line {
+        fill_parts.push(ctx.arena.pair(first_doc, ctx.arena.text_owned(" ${op_strs[0u64]}")))
+        for i in 0..ops.len() {
+            fill_parts.push(ctx.arena.line())
+            if i + 1u64 < ops.len() {
+                fill_parts.push(
+                    ctx.arena.pair(rhs_docs[i], ctx.arena.text_owned(" ${op_strs[i + 1u64]}")),
+                )
+            } else {
+                fill_parts.push(rhs_docs[i])
+            }
+        }
+    } else {
+        fill_parts.push(first_doc)
+        for i in 0..ops.len() {
+            fill_parts.push(ctx.arena.line())
+            fill_parts.push(ctx.arena.pair(ctx.arena.text_owned("${op_strs[i]} "), rhs_docs[i]))
+        }
     }
 
     // indent continuation lines (everything after the first operand)
-    if fill_parts.len() <= 1u64 {
-        return first_doc
-    }
     let indented_parts: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(
         fill_parts.len(),
     )

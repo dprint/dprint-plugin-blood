@@ -28,6 +28,12 @@ pub enum NextControlFlowPosition {
     NextLine,
 }
 
+@derive(Eq, Copy)
+pub enum OperatorPosition {
+    NextLine,
+    SameLine,
+}
+
 pub struct FormatConfig {
     pub line_width: u32 = 100u32,
     pub use_tabs: bool = false,
@@ -35,6 +41,7 @@ pub struct FormatConfig {
     pub new_line_kind: NewLineKind = NewLineKind.Auto,
     pub brace_position: BracePosition = BracePosition.SameLine,
     pub next_control_flow_position: NextControlFlowPosition = NextControlFlowPosition.SameLine,
+    pub operator_position: OperatorPosition = OperatorPosition.NextLine,
     pub trailing_commas: TrailingCommas = TrailingCommas.OnlyMultiLine,
     pub ignore_node_comment_text: str = "dprint-ignore",
     pub ignore_file_comment_text: str = "dprint-ignore-file",
@@ -108,6 +115,7 @@ pub fn resolve_config_values(
         new_line_kind: g_new_line ?? NewLineKind.Auto,
         brace_position: BracePosition.SameLine,
         next_control_flow_position: NextControlFlowPosition.SameLine,
+        operator_position: OperatorPosition.NextLine,
         trailing_commas: TrailingCommas.OnlyMultiLine,
         ignore_node_comment_text: "dprint-ignore",
         ignore_file_comment_text: "dprint-ignore-file",
@@ -159,6 +167,15 @@ pub fn resolve_config_values(
                     "Found invalid value for 'nextControlFlowPosition'. Expected 'sameLine' or 'nextLine'.",
                 ),
             }
+        } else if key == "operatorPosition" {
+            match parse_operator_position_value(val) {
+                Option.Some(v) => cfg.operator_position = v,
+                Option.None => push_diag(
+                    mut diags,
+                    key,
+                    "Found invalid value for 'operatorPosition'. Expected 'nextLine' or 'sameLine'.",
+                ),
+            }
         } else if key == "trailingCommas" {
             match parse_trailing_commas_value(val) {
                 Option.Some(v) => cfg.trailing_commas = v,
@@ -199,6 +216,8 @@ pub fn encode_config_json(cfg: FormatConfig) -> str {
     w.str(brace_position_str(cfg.brace_position))
     w.key("nextControlFlowPosition")
     w.str(next_control_flow_position_str(cfg.next_control_flow_position))
+    w.key("operatorPosition")
+    w.str(operator_position_str(cfg.operator_position))
     w.key("trailingCommas")
     w.str(trailing_commas_str(cfg.trailing_commas))
     w.key("ignoreNodeCommentText")
@@ -245,6 +264,13 @@ priv fn next_control_flow_position_str(p: NextControlFlowPosition) -> str {
     match p {
         NextControlFlowPosition.SameLine => "sameLine",
         NextControlFlowPosition.NextLine => "nextLine",
+    }
+}
+
+priv fn operator_position_str(p: OperatorPosition) -> str {
+    match p {
+        OperatorPosition.NextLine => "nextLine",
+        OperatorPosition.SameLine => "sameLine",
     }
 }
 
@@ -372,6 +398,17 @@ priv fn parse_next_control_flow_position_value(v: std.json.Value) -> Option<
         Option.Some(NextControlFlowPosition.SameLine)
     } else if s == "nextLine" {
         Option.Some(NextControlFlowPosition.NextLine)
+    } else {
+        Option.None
+    }
+}
+
+priv fn parse_operator_position_value(v: std.json.Value) -> Option<OperatorPosition> {
+    let Option.Some(s) = v.as_str() else { return Option.None }
+    if s == "nextLine" {
+        Option.Some(OperatorPosition.NextLine)
+    } else if s == "sameLine" {
+        Option.Some(OperatorPosition.SameLine)
     } else {
         Option.None
     }

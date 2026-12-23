@@ -1,0 +1,36 @@
+~~ operatorPosition: sameLine, lineWidth: 40 ~~
+== binary operators stay at end of line when wrapping ==
+pub fn calc(alpha: i64, beta: i64, gamma: i64, delta: i64) -> i64 {
+    alpha + beta - gamma + delta + alpha + beta
+}
+
+[expect]
+pub fn calc(
+    alpha: i64,
+    beta: i64,
+    gamma: i64,
+    delta: i64,
+) -> i64 {
+    alpha + beta - gamma + delta +
+        alpha + beta
+}
+
+== comments inside binary chain with sameLine operators ==
+pub fn logic(a: bool, b: bool, c: bool) -> bool {
+    a
+        // check b
+        && b
+        && c
+}
+
+[expect]
+pub fn logic(
+    a: bool,
+    b: bool,
+    c: bool,
+) -> bool {
+    a &&
+        // check b
+        b &&
+        c
+}
