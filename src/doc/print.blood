@@ -1,0 +1,654 @@
+/// Iterative Wadler-Lindig / Prettier-style document layout engine.
+/// Uses explicit command stacks so deeply nested Blood syntax never overflows Wasm's stack.
+namespace dprint.blood.doc
+
+/// Layout parameters consumed by `print_doc`.
+@derive(Copy)
+pub struct PrintOptions {
+    pub line_width: u32,
+    pub indent_width: u8,
+    pub use_tabs: bool,
+    pub crlf: bool,
+}
+
+@derive(Eq, Copy)
+priv enum Mode {
+    Flat,
+    Break,
+}
+
+@derive(Copy)
+priv enum PrintStep {
+    Doc { doc: DocId },
+    FillTail { start: u32, len: u32 },
+}
+
+@derive(Copy)
+priv struct PrintCmd {
+    indent: u32,
+    mode: Mode,
+    step: PrintStep,
+}
+
+/// Render `root` from `arena` into a UTF-8 string using best-fit line breaking.
+pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
+    let out: str = std.text.with_capacity(4096u64)
+    let nl: str = if opts.crlf { "\r\n" } else { "\n" }
+    let stack: Vec<PrintCmd> = Vec.with_capacity<PrintCmd>(256u64)
+    let suffixes: Vec<PrintCmd> = Vec.new<PrintCmd>()
+    let fits_stack: Vec<PrintCmd> = Vec.with_capacity<PrintCmd>(128u64)
+    let pos: u32 = 0u32
+
+    stack.push(PrintCmd { indent: 0u32, mode: Mode.Break, step: PrintStep.Doc { doc: root } })
+
+    loop {
+        let cmd = stack.pop() ?? break
+        match cmd.step {
+            PrintStep.FillTail { start, len } => {
+                print_fill(
+                    arena,
+                    cmd.indent,
+                    cmd.mode,
+                    start,
+                    len,
+                    pos,
+                    opts,
+                    mut stack,
+                    mut fits_stack,
+                    suffixes.len() != 0u64,
+                )
+            },
+            PrintStep.Doc { doc } => {
+                let idx = doc.raw.to_u64()
+                match arena.nodes[idx] {
+                    DocNode.Empty => (),
+                    DocNode.BreakParent => (),
+                    DocNode.Text { text } => {
+                        out.push(text)
+                        pos = pos + display_width(text, opts.indent_width)
+                    },
+                    DocNode.Verbatim { text } => {
+                        pos = emit_verbatim(mut out, text, nl, pos, opts.indent_width)
+                    },
+                    DocNode.Line => {
+                        if cmd.mode is Mode.Flat {
+                            out.push(" ")
+                            pos = pos + 1u32
+                        } else if suffixes.len() != 0u64 {
+                            stack.push(cmd)
+                            flush_suffixes(mut stack, mut suffixes)
+                        } else {
+                            trim_trailing_spaces(mut out)
+                            out.push(nl)
+                            pos = emit_indent(mut out, cmd.indent, opts)
+                        }
+                    },
+                    DocNode.SoftLine => {
+                        if cmd.mode is Mode.Break {
+                            if suffixes.len() != 0u64 {
+                                stack.push(cmd)
+                                flush_suffixes(mut stack, mut suffixes)
+                            } else {
+                                trim_trailing_spaces(mut out)
+                                out.push(nl)
+                                pos = emit_indent(mut out, cmd.indent, opts)
+                            }
+                        }
+                    },
+                    DocNode.HardLine => {
+                        if suffixes.len() != 0u64 {
+                            stack.push(cmd)
+                            flush_suffixes(mut stack, mut suffixes)
+                        } else {
+                            trim_trailing_spaces(mut out)
+                            out.push(nl)
+                            pos = emit_indent(mut out, cmd.indent, opts)
+                        }
+                    },
+                    DocNode.BlankLine => {
+                        if suffixes.len() != 0u64 {
+                            stack.push(cmd)
+                            flush_suffixes(mut stack, mut suffixes)
+                        } else {
+                            trim_trailing_spaces(mut out)
+                            out.push(nl)
+                            out.push(nl)
+                            pos = emit_indent(mut out, cmd.indent, opts)
+                        }
+                    },
+                    DocNode.LineSuffixBoundary => {
+                        if suffixes.len() != 0u64 {
+                            flush_suffixes(mut stack, mut suffixes)
+                        }
+                    },
+                    DocNode.LineSuffix { body } => {
+                        suffixes.push(
+                            PrintCmd {
+                                indent: cmd.indent,
+                                mode: cmd.mode,
+                                step: PrintStep.Doc { doc: body },
+                            },
+                        )
+                    },
+                    DocNode.Indent { body } => {
+                        stack.push(
+                            PrintCmd {
+                                indent: cmd.indent + 1u32,
+                                mode: cmd.mode,
+                                step: PrintStep.Doc { doc: body },
+                            },
+                        )
+                    },
+                    DocNode.Dedent { body } => {
+                        let next_indent = if cmd.indent > 0u32 { cmd.indent - 1u32 } else { 0u32 }
+                        stack.push(
+                            PrintCmd {
+                                indent: next_indent,
+                                mode: cmd.mode,
+                                step: PrintStep.Doc { doc: body },
+                            },
+                        )
+                    },
+                    DocNode.Concat { start, len } => {
+                        let lo = start.to_u64()
+                        let rem = len.to_u64()
+                        while rem > 0u64 {
+                            rem = rem - 1u64
+                            stack.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: cmd.mode,
+                                    step: PrintStep.Doc { doc: arena.children[lo + rem] },
+                                },
+                            )
+                        }
+                    },
+                    DocNode.ForceFlat { body } => {
+                        stack.push(
+                            PrintCmd {
+                                indent: cmd.indent,
+                                mode: Mode.Flat,
+                                step: PrintStep.Doc { doc: body },
+                            },
+                        )
+                    },
+                    DocNode.IfBreak { broken, flat } => {
+                        let chosen = if cmd.mode is Mode.Break { broken } else { flat }
+                        if chosen.raw != 0u32 {
+                            stack.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: cmd.mode,
+                                    step: PrintStep.Doc { doc: chosen },
+                                },
+                            )
+                        }
+                    },
+                    DocNode.Group { body, should_break } => {
+                        if should_break {
+                            stack.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: Mode.Break,
+                                    step: PrintStep.Doc { doc: body },
+                                },
+                            )
+                        } else if cmd.mode is Mode.Flat {
+                            stack.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: Mode.Flat,
+                                    step: PrintStep.Doc { doc: body },
+                                },
+                            )
+                        } else {
+                            let rem_width: i64 = opts.line_width.to_i64() - pos.to_i64()
+                            let ok = fits_group(
+                                arena,
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: Mode.Flat,
+                                    step: PrintStep.Doc { doc: body },
+                                },
+                                stack,
+                                rem_width,
+                                opts.indent_width,
+                                suffixes.len() != 0u64,
+                                mut fits_stack,
+                            )
+                            let next_mode = if ok { Mode.Flat } else { Mode.Break }
+                            stack.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: next_mode,
+                                    step: PrintStep.Doc { doc: body },
+                                },
+                            )
+                        }
+                    },
+                    DocNode.Fill { start, len } => {
+                        print_fill(
+                            arena,
+                            cmd.indent,
+                            cmd.mode,
+                            start,
+                            len,
+                            pos,
+                            opts,
+                            mut stack,
+                            mut fits_stack,
+                            suffixes.len() != 0u64,
+                        )
+                    },
+                }
+            },
+        }
+        if stack.len() == 0u64 && suffixes.len() != 0u64 {
+            flush_suffixes(mut stack, mut suffixes)
+        }
+    }
+
+    trim_trailing_spaces(mut out)
+    out
+}
+
+priv fn flush_suffixes(mut stack: Vec<PrintCmd>, mut suffixes: Vec<PrintCmd>) {
+    // push in reverse so the earliest buffered suffix prints first
+    while suffixes.len() > 0u64 {
+        let s = suffixes.pop() ?? break
+        stack.push(s)
+    }
+}
+
+priv fn print_fill(
+    arena: DocArena,
+    indent: u32,
+    mode: Mode,
+    start: u32,
+    len: u32,
+    pos: u32,
+    opts: PrintOptions,
+    mut stack: Vec<PrintCmd>,
+    mut fits_stack: Vec<PrintCmd>,
+    has_suffixes: bool,
+) {
+    if len == 0u32 { return }
+    let lo = start.to_u64()
+    if len == 1u32 {
+        let content = arena.children[lo]
+        let rem_width: i64 = opts.line_width.to_i64() - pos.to_i64()
+        let content_fits = mode is Mode.Flat
+            || fits_docs(
+                arena,
+                indent,
+                content,
+                EMPTY_DOC,
+                EMPTY_DOC,
+                rem_width,
+                opts.indent_width,
+                has_suffixes,
+                mut fits_stack,
+            )
+        let m = if content_fits { Mode.Flat } else { Mode.Break }
+        stack.push(PrintCmd { indent, mode: m, step: PrintStep.Doc { doc: content } })
+        return
+    }
+    let content = arena.children[lo]
+    let whitespace = arena.children[lo + 1u64]
+    let rem_width: i64 = opts.line_width.to_i64() - pos.to_i64()
+
+    if len == 2u32 {
+        let content_fits = mode is Mode.Flat
+            || fits_docs(
+                arena,
+                indent,
+                content,
+                EMPTY_DOC,
+                EMPTY_DOC,
+                rem_width,
+                opts.indent_width,
+                has_suffixes,
+                mut fits_stack,
+            )
+        let m = if content_fits { Mode.Flat } else { Mode.Break }
+        stack.push(PrintCmd { indent, mode: m, step: PrintStep.Doc { doc: whitespace } })
+        stack.push(PrintCmd { indent, mode: m, step: PrintStep.Doc { doc: content } })
+        return
+    }
+
+    let next_content = arena.children[lo + 2u64]
+    let tail_cmd = PrintCmd {
+        indent,
+        mode,
+        step: PrintStep.FillTail { start: start + 2u32, len: len - 2u32 },
+    }
+    let content_fits = mode is Mode.Flat
+        || fits_docs(
+            arena,
+            indent,
+            content,
+            EMPTY_DOC,
+            EMPTY_DOC,
+            rem_width,
+            opts.indent_width,
+            has_suffixes,
+            mut fits_stack,
+        )
+    if !content_fits {
+        stack.push(tail_cmd)
+        stack.push(PrintCmd { indent, mode: Mode.Break, step: PrintStep.Doc { doc: whitespace } })
+        stack.push(PrintCmd { indent, mode: Mode.Break, step: PrintStep.Doc { doc: content } })
+        return
+    }
+    let both_fit = mode is Mode.Flat
+        || fits_docs(
+            arena,
+            indent,
+            content,
+            whitespace,
+            next_content,
+            rem_width,
+            opts.indent_width,
+            has_suffixes,
+            mut fits_stack,
+        )
+    stack.push(tail_cmd)
+    if both_fit {
+        stack.push(PrintCmd { indent, mode: Mode.Flat, step: PrintStep.Doc { doc: whitespace } })
+        stack.push(PrintCmd { indent, mode: Mode.Flat, step: PrintStep.Doc { doc: content } })
+    } else {
+        stack.push(PrintCmd { indent, mode: Mode.Break, step: PrintStep.Doc { doc: whitespace } })
+        stack.push(PrintCmd { indent, mode: Mode.Flat, step: PrintStep.Doc { doc: content } })
+    }
+}
+
+priv fn fits_docs(
+    arena: DocArena,
+    indent: u32,
+    a: DocId,
+    b: DocId,
+    c: DocId,
+    rem: i64,
+    indent_width: u8,
+    has_suffixes: bool,
+    mut work: Vec<PrintCmd>,
+) -> bool {
+    work.clear()
+    if c.raw != 0u32 {
+        work.push(PrintCmd { indent, mode: Mode.Flat, step: PrintStep.Doc { doc: c } })
+    }
+    if b.raw != 0u32 {
+        work.push(PrintCmd { indent, mode: Mode.Flat, step: PrintStep.Doc { doc: b } })
+    }
+    if a.raw != 0u32 {
+        work.push(PrintCmd { indent, mode: Mode.Flat, step: PrintStep.Doc { doc: a } })
+    }
+    let empty_rest: Vec<PrintCmd> = Vec.new<PrintCmd>()
+    fits_loop(arena, empty_rest, rem, indent_width, has_suffixes, mut work)
+}
+
+priv fn fits_group(
+    arena: DocArena,
+    first: PrintCmd,
+    outer_stack: Vec<PrintCmd>,
+    rem: i64,
+    indent_width: u8,
+    has_suffixes: bool,
+    mut work: Vec<PrintCmd>,
+) -> bool {
+    work.clear()
+    work.push(first)
+    fits_loop(arena, outer_stack, rem, indent_width, has_suffixes, mut work)
+}
+
+priv fn fits_loop(
+    arena: DocArena,
+    outer_stack: Vec<PrintCmd>,
+    rem_init: i64,
+    indent_width: u8,
+    has_suffixes_init: bool,
+    mut work: Vec<PrintCmd>,
+) -> bool {
+    let rem = rem_init
+    let outer_idx: u64 = outer_stack.len()
+    let has_line_suffix = has_suffixes_init
+
+    while rem >= 0i64 {
+        let cmd: PrintCmd = if work.len() > 0u64 {
+            work.pop() ?? return true
+        } else if outer_idx == 0u64 {
+            return true
+        } else {
+            outer_idx = outer_idx - 1u64
+            outer_stack[outer_idx]
+        }
+        match cmd.step {
+            PrintStep.FillTail { start, len } => {
+                let lo = start.to_u64()
+                let n = len.to_u64()
+                while n > 0u64 {
+                    n = n - 1u64
+                    work.push(
+                        PrintCmd {
+                            indent: cmd.indent,
+                            mode: cmd.mode,
+                            step: PrintStep.Doc { doc: arena.children[lo + n] },
+                        },
+                    )
+                }
+            },
+            PrintStep.Doc { doc } => {
+                let idx = doc.raw.to_u64()
+                match arena.nodes[idx] {
+                    DocNode.Empty => (),
+                    DocNode.BreakParent => return false,
+                    DocNode.HardLine | DocNode.BlankLine => {
+                        if cmd.mode is Mode.Break { return true }
+                        return false
+                    },
+                    DocNode.LineSuffixBoundary => {
+                        if has_line_suffix { return false }
+                    },
+                    DocNode.LineSuffix { .. } => {
+                        has_line_suffix = true
+                    },
+                    DocNode.Text { text } => {
+                        rem = rem - display_width(text, indent_width).to_i64()
+                    },
+                    DocNode.Verbatim { text } => {
+                        if contains_newline(text) { return false }
+                        rem = rem - display_width(text, indent_width).to_i64()
+                    },
+                    DocNode.Line => {
+                        if cmd.mode is Mode.Break { return true }
+                        if has_line_suffix { return false }
+                        rem = rem - 1i64
+                    },
+                    DocNode.SoftLine => {
+                        if cmd.mode is Mode.Break { return true }
+                        if has_line_suffix { return false }
+                    },
+                    DocNode.Indent { body } => {
+                        work.push(
+                            PrintCmd {
+                                indent: cmd.indent + 1u32,
+                                mode: cmd.mode,
+                                step: PrintStep.Doc { doc: body },
+                            },
+                        )
+                    },
+                    DocNode.Dedent { body } => {
+                        let next_indent = if cmd.indent > 0u32 { cmd.indent - 1u32 } else { 0u32 }
+                        work.push(
+                            PrintCmd {
+                                indent: next_indent,
+                                mode: cmd.mode,
+                                step: PrintStep.Doc { doc: body },
+                            },
+                        )
+                    },
+                    DocNode.Concat { start, len } => {
+                        let lo = start.to_u64()
+                        let n = len.to_u64()
+                        while n > 0u64 {
+                            n = n - 1u64
+                            work.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: cmd.mode,
+                                    step: PrintStep.Doc { doc: arena.children[lo + n] },
+                                },
+                            )
+                        }
+                    },
+                    DocNode.ForceFlat { body } => {
+                        work.push(
+                            PrintCmd {
+                                indent: cmd.indent,
+                                mode: Mode.Flat,
+                                step: PrintStep.Doc { doc: body },
+                            },
+                        )
+                    },
+                    DocNode.IfBreak { broken, flat } => {
+                        let chosen = if cmd.mode is Mode.Break { broken } else { flat }
+                        if chosen.raw != 0u32 {
+                            work.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: cmd.mode,
+                                    step: PrintStep.Doc { doc: chosen },
+                                },
+                            )
+                        }
+                    },
+                    DocNode.Group { body, should_break } => {
+                        if should_break && cmd.mode is Mode.Flat { return false }
+                        let gm = if should_break { Mode.Break } else { cmd.mode }
+                        work.push(
+                            PrintCmd {
+                                indent: cmd.indent,
+                                mode: gm,
+                                step: PrintStep.Doc { doc: body },
+                            },
+                        )
+                    },
+                    DocNode.Fill { start, len } => {
+                        let lo = start.to_u64()
+                        let n = len.to_u64()
+                        while n > 0u64 {
+                            n = n - 1u64
+                            work.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: cmd.mode,
+                                    step: PrintStep.Doc { doc: arena.children[lo + n] },
+                                },
+                            )
+                        }
+                    },
+                }
+            },
+        }
+    }
+    false
+}
+
+priv fn emit_indent(mut out: str, level: u32, opts: PrintOptions) -> u32 {
+    if level == 0u32 { return 0u32 }
+    if opts.use_tabs {
+        let i: u32 = 0u32
+        while i < level {
+            out.push("\t")
+            i = i + 1u32
+        }
+    } else {
+        let total = level * opts.indent_width.to_u32()
+        let i: u32 = 0u32
+        while i < total {
+            out.push(" ")
+            i = i + 1u32
+        }
+    }
+    level * opts.indent_width.to_u32()
+}
+
+priv fn emit_verbatim(mut out: str, text: str, nl: str, cur_pos: u32, indent_width: u8) -> u32 {
+    let bytes: [u8] = text
+    let n = bytes.len
+    let start: u64 = 0u64
+    let pos = cur_pos
+    let i: u64 = 0u64
+    while i < n {
+        let b = bytes[i]
+        if b == '\n' || b == '\r' {
+            if i > start {
+                let seg = text[start..i]
+                out.push(seg)
+            }
+            out.push(nl)
+            if b == '\r' && i + 1u64 < n && bytes[i + 1u64] == '\n' {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            start = i
+            pos = 0u32
+        } else {
+            i = i + 1u64
+        }
+    }
+    if start < n {
+        let tail = text[start..n]
+        out.push(tail)
+        pos = pos + display_width(tail, indent_width)
+    }
+    pos
+}
+
+priv fn trim_trailing_spaces(mut out: str) {
+    let end = out.len
+    while end > 0u64 {
+        let b = out.byte(end - 1u64)
+        if b == ' ' || b == '\t' {
+            end = end - 1u64
+        } else {
+            break
+        }
+    }
+    if end < out.len {
+        out = out[0u64..end].clone()
+    }
+}
+
+priv fn contains_newline(text: str) -> bool {
+    let bytes: [u8] = text
+    let i: u64 = 0u64
+    while i < bytes.len {
+        let b = bytes[i]
+        if b == '\n' || b == '\r' { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+/// UTF-8 scalar count (counting tabs as `indent_width`) for line-width measurement.
+priv fn display_width(text: str, indent_width: u8) -> u32 {
+    let bytes: [u8] = text
+    let n = bytes.len
+    let w: u32 = 0u32
+    let i: u64 = 0u64
+    while i < n {
+        let b = bytes[i]
+        if b < 128u8 {
+            if b == '\t' { w = w + indent_width.to_u32() } else { w = w + 1u32 }
+            i = i + 1u64
+        } else if (b & 0xC0u8) != 0x80u8 {
+            w = w + 1u32
+            i = i + 1u64
+        } else {
+            i = i + 1u64
+        }
+    }
+    w
+}

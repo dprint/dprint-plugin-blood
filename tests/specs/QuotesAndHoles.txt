@@ -1,0 +1,55 @@
+== typed holes and quote templates with splices ==
+pub fn holes() -> i64 {
+    let a = ?0: i64
+    let b = $hole: str
+    let c = $bare
+    let _ = (a, b, c)
+    0
+}
+
+pub fn derive_template() {
+    let q = quote {
+        let x: $ty = $(init_expr)
+        ..$extra_stmts
+        let list = [1, ..$rest_items]
+        let call = $callee<u64>(a, ..$more_args)
+        let turbo = $callee::<u64>(a)
+        let field = $base.$field_name
+        let dyn_field = $base.$(computed_field)
+        let rec = $rec_name { ..$fields }
+        match $scrutinee {
+            ..$arms,
+            $owner.$variant { a } => $body,
+            $pat => 0,
+        }
+    }
+    let _ = q
+}
+
+[expect]
+pub fn holes() -> i64 {
+    let a = ?0: i64
+    let b = $hole: str
+    let c = $bare
+    let _ = (a, b, c)
+    0
+}
+
+pub fn derive_template() {
+    let q = quote {
+        let x: $ty = $(init_expr)
+        ..$extra_stmts
+        let list = [1, ..$rest_items]
+        let call = $callee<u64>(a, ..$more_args)
+        let turbo = $callee::<u64>(a)
+        let field = $base.$field_name
+        let dyn_field = $base.$(computed_field)
+        let rec = $rec_name { ..$fields }
+        match $scrutinee {
+            ..$arms,
+            $owner.$variant { a } => $body,
+            $pat => 0,
+        }
+    }
+    let _ = q
+}

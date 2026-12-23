@@ -1,0 +1,399 @@
+/// dprint Wasm Plugin Schema v4 exports and stateful plugin host bridge.
+namespace dprint.blood.plugin
+
+pub const PLUGIN_NAME: str = "dprint-plugin-blood"
+pub const PLUGIN_VERSION: str = "0.1.0"
+pub const PLUGIN_CONFIG_KEY: str = "blood"
+pub const PLUGIN_HELP_URL: str = "https://dprint.dev/plugins/blood"
+pub const PLUGIN_SCHEMA_URL: str = "https://plugins.dprint.dev/dprint/dprint-plugin-blood/0.1.0/schema.json"
+pub const PLUGIN_UPDATE_URL: str = "https://plugins.dprint.dev/dprint/dprint-plugin-blood/latest.json"
+
+pub const LICENSE_TEXT: str = "The MIT License (MIT)\n\nCopyright (c) 2026 David Sherret\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+
+extern service StateShim {
+    fn get_handle() -> u64 = "dprint_blood_get_handle"
+    fn set_handle(handle: u64) = "dprint_blood_set_handle"
+    fn slice_ptr(bytes: [u8]) -> u32 = "dprint_blood_slice_ptr"
+}
+
+priv struct RawConfigEntry {
+    id: u32,
+    plugin: std.json.Value,
+    global: std.json.Value,
+}
+
+priv struct ResolvedEntry {
+    id: u32,
+    resolved: dprint.blood.fmt.ResolvedConfig,
+}
+
+priv struct PluginState {
+    shared_bytes: Vec<u8>,
+    override_config: Option<std.json.Value>,
+    file_path: Option<str>,
+    formatted_text: Option<Vec<u8>>,
+    error_text: Option<str>,
+    unresolved: Vec<RawConfigEntry>,
+    resolved: Vec<ResolvedEntry>,
+}
+
+// ── Low-level dprint Wasm v4 protocol exports ───────────────────────────────────────────────────
+
+@export("dprint_plugin_version_4")
+pub fn dprint_plugin_version_4() -> u32 {
+    4u32
+}
+
+@export("get_shared_bytes_ptr")
+pub fn get_shared_bytes_ptr() -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        StateShim.slice_ptr(s.shared_bytes.view_of())
+    }
+}
+
+@export("clear_shared_bytes")
+pub fn clear_shared_bytes(size: u32) -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        s.shared_bytes.clear()
+        let n = size.to_u64()
+        if s.shared_bytes.cap() < n { s.shared_bytes.reserve(n) }
+        let i: u64 = 0u64
+        while i < n {
+            s.shared_bytes.push(0u8)
+            i = i + 1u64
+        }
+        StateShim.slice_ptr(s.shared_bytes.view_of())
+    }
+}
+
+// ── Metadata and configuration exports ──────────────────────────────────────────────────────────
+
+@export("get_plugin_info")
+pub fn get_plugin_info() -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let w = std.json.Writer.with_capacity(256u64)
+        w.begin_object()
+        w.key("name")
+        w.str(PLUGIN_NAME)
+        w.key("version")
+        w.str(PLUGIN_VERSION)
+        w.key("configKey")
+        w.str(PLUGIN_CONFIG_KEY)
+        w.key("helpUrl")
+        w.str(PLUGIN_HELP_URL)
+        w.key("configSchemaUrl")
+        w.str(PLUGIN_SCHEMA_URL)
+        w.key("updateUrl")
+        w.str(PLUGIN_UPDATE_URL)
+        w.field_bool("supportsRangeFormatting", true)
+        w.field_bool("skipStableFormat", false)
+        w.end_object()
+        set_shared_str(mut s, w.finish())
+    }
+}
+
+@export("get_license_text")
+pub fn get_license_text() -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        set_shared_str(mut s, LICENSE_TEXT)
+    }
+}
+
+@export("register_config")
+pub fn register_config(config_id: u32) {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let raw_bytes = take_shared_bytes(mut s)
+        let parsed: Option<std.json.Value> = try {
+            Option.Some(std.json.Value.parse_bytes(raw_bytes.view_of())?)
+        } catch {
+            std.json.Bad { .. } => Option.None,
+        }
+        let empty_obj = std.json.Value.Object {
+            keys: std.buf.new<str>(),
+            values: std.buf.new<std.json.Value>(),
+        }
+        let plugin_val = empty_obj.clone()
+        let global_val = empty_obj.clone()
+        if parsed is Option.Some(root) {
+            if root.get_view("plugin") is Option.Some(pv) { plugin_val = pv.to_owned() }
+            if root.get_view("global") is Option.Some(gv) { global_val = gv.to_owned() }
+        }
+        upsert_unresolved(mut s.unresolved, config_id, move plugin_val, move global_val)
+        remove_resolved(mut s.resolved, config_id)
+    }
+}
+
+@export("release_config")
+pub fn release_config(config_id: u32) {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        remove_unresolved(mut s.unresolved, config_id)
+        remove_resolved(mut s.resolved, config_id)
+    }
+}
+
+@export("get_resolved_config")
+pub fn get_resolved_config(config_id: u32) -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let res = ensure_resolved(mut s, config_id)
+        set_shared_str(mut s, dprint.blood.fmt.encode_config_json(res.config))
+    }
+}
+
+@export("get_config_diagnostics")
+pub fn get_config_diagnostics(config_id: u32) -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let res = ensure_resolved(mut s, config_id)
+        set_shared_str(mut s, dprint.blood.fmt.encode_diagnostics_json(res.diagnostics))
+    }
+}
+
+@export("get_config_file_matching")
+pub fn get_config_file_matching(config_id: u32) -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let _ = ensure_resolved(mut s, config_id)
+        set_shared_str(
+            mut s,
+            "{\"fileExtensions\":[\"blood\"],\"fileNames\":[],\"additive\":false}",
+        )
+    }
+}
+
+@export("check_config_updates")
+pub fn check_config_updates() -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let _ = take_shared_bytes(mut s)
+        set_shared_str(mut s, "{\"kind\":\"ok\",\"data\":[]}")
+    }
+}
+
+// ── Formatting exports ──────────────────────────────────────────────────────────────────────────
+
+@export("set_override_config")
+pub fn set_override_config() {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let raw_bytes = take_shared_bytes(mut s)
+        let parsed: Option<std.json.Value> = try {
+            Option.Some(std.json.Value.parse_bytes(raw_bytes.view_of())?)
+        } catch {
+            std.json.Bad { .. } => Option.None,
+        }
+        s.override_config = move parsed
+    }
+}
+
+@export("set_file_path")
+pub fn set_file_path() {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let raw_bytes = take_shared_bytes(mut s)
+        s.file_path = Option.Some(std.text.from_utf8_lossy(raw_bytes.view_of()))
+    }
+}
+
+@export("format")
+pub fn format(config_id: u32) -> u8 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        run_format(mut s, config_id, Option.None)
+    }
+}
+
+@export("format_range")
+pub fn format_range(config_id: u32, range_start: u32, range_end: u32) -> u8 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        run_format(mut s, config_id, Option.Some((range_start, range_end)))
+    }
+}
+
+@export("get_formatted_text")
+pub fn get_formatted_text() -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let bytes = std.mem.replace<Option<Vec<u8>>>(mut s.formatted_text, Option.None) ?? Vec.new<
+            u8,
+        >()
+        set_shared_bytes(mut s, move bytes)
+    }
+}
+
+@export("get_error_text")
+pub fn get_error_text() -> u32 {
+    provide { StateShim } {
+        let (h, s) = take_state()
+        defer { std.hot.box_put<PluginState>(h, move s) }
+        let msg = std.mem.replace<Option<str>>(mut s.error_text, Option.None) ?? ""
+        set_shared_str(mut s, msg)
+    }
+}
+
+// ── Internal state and formatting helpers ───────────────────────────────────────────────────────
+
+priv fn run_format(mut s: PluginState, config_id: u32, range: Option<(u32, u32)>) -> u8 {
+    let _path = std.mem.replace<Option<str>>(mut s.file_path, Option.None)
+    let override_val = std.mem.replace<Option<std.json.Value>>(mut s.override_config, Option.None)
+    let file_bytes = take_shared_bytes(mut s)
+
+    let cfg = match override_val {
+        Option.Some(ov) => resolve_with_override(s, config_id, Option.Some(ov)).config,
+        Option.None => ensure_resolved(mut s, config_id).config,
+    }
+
+    let valid_utf8: bool = try {
+        std.bytes.validate_utf8(file_bytes.view_of())?
+        true
+    } catch {
+        std.Malformed { .. } => false,
+    }
+    if !valid_utf8 {
+        s.error_text = Option.Some("Input file is not valid UTF-8.")
+        return 2u8
+    }
+
+    let text = std.text.from_utf8_lossy(file_bytes.view_of())
+    let res = match range {
+        Option.None => dprint.blood.fmt.format_text(text, cfg),
+        Option.Some(pair) => {
+            let (lo, hi) = pair
+            dprint.blood.fmt.format_range(text, lo, hi, cfg)
+        },
+    }
+
+    match res {
+        Result.Ok(Option.None) => 0u8,
+        Result.Ok(Option.Some(formatted)) => {
+            s.formatted_text = Option.Some(std.bytes.of_str(formatted))
+            1u8
+        },
+        Result.Err(err_msg) => {
+            s.error_text = Option.Some(err_msg)
+            2u8
+        },
+    }
+}
+
+priv fn new_state() -> PluginState {
+    PluginState {
+        shared_bytes: Vec.new<u8>(),
+        override_config: Option.None,
+        file_path: Option.None,
+        formatted_text: Option.None,
+        error_text: Option.None,
+        unresolved: Vec.new<RawConfigEntry>(),
+        resolved: Vec.new<ResolvedEntry>(),
+    }
+}
+
+priv fn take_state() -> (u64, PluginState) needs { StateShim } {
+    let h = StateShim.get_handle()
+    if h != 0u64 {
+        if std.hot.try_box_take<PluginState>(h) is Option.Some(taken) {
+            return (h, move taken)
+        }
+    }
+    let nh = std.hot.box_new<PluginState>(new_state())
+    StateShim.set_handle(nh)
+    let .Some(taken) = std.hot.try_box_take<PluginState>(nh) else {
+        return (nh, new_state())
+    }
+    (nh, move taken)
+}
+
+priv fn take_shared_bytes(mut s: PluginState) -> Vec<u8> {
+    std.mem.replace<Vec<u8>>(mut s.shared_bytes, Vec.new<u8>())
+}
+
+priv fn set_shared_bytes(mut s: PluginState, move bytes: Vec<u8>) -> u32 {
+    let len = bytes.len().to_u32()
+    s.shared_bytes = move bytes
+    len
+}
+
+priv fn set_shared_str(mut s: PluginState, text: str) -> u32 {
+    set_shared_bytes(mut s, std.bytes.of_str(text))
+}
+
+priv fn ensure_resolved(mut s: PluginState, config_id: u32) -> dprint.blood.fmt.ResolvedConfig {
+    for e in s.resolved {
+        if e.id == config_id { return e.resolved.clone() }
+    }
+    let res = resolve_with_override(s, config_id, Option.None)
+    s.resolved.push(ResolvedEntry { id: config_id, resolved: res.clone() })
+    res
+}
+
+priv fn resolve_with_override(
+    s: PluginState,
+    config_id: u32,
+    override_val: Option<std.json.Value>,
+) -> dprint.blood.fmt.ResolvedConfig {
+    for e in s.unresolved {
+        if e.id == config_id {
+            return dprint.blood.fmt.resolve_config_values(e.plugin, e.global, override_val)
+        }
+    }
+    let empty_obj = std.json.Value.Object {
+        keys: std.buf.new<str>(),
+        values: std.buf.new<std.json.Value>(),
+    }
+    dprint.blood.fmt.resolve_config_values(empty_obj.clone(), empty_obj, override_val)
+}
+
+priv fn upsert_unresolved(
+    mut list: Vec<RawConfigEntry>,
+    id: u32,
+    move plugin: std.json.Value,
+    move global: std.json.Value,
+) {
+    for i in 0..list.len() {
+        if list[i].id == id {
+            list[i] = RawConfigEntry { id, plugin: move plugin, global: move global }
+            return
+        }
+    }
+    list.push(RawConfigEntry { id, plugin: move plugin, global: move global })
+}
+
+priv fn remove_unresolved(mut list: Vec<RawConfigEntry>, id: u32) {
+    let taken = std.mem.take(mut list)
+    let out: Vec<RawConfigEntry> = Vec.with_capacity<RawConfigEntry>(taken.len())
+    for e in move taken {
+        if e.id != id { out.push(move e) }
+    }
+    list = move out
+}
+
+priv fn remove_resolved(mut list: Vec<ResolvedEntry>, id: u32) {
+    let taken = std.mem.take(mut list)
+    let out: Vec<ResolvedEntry> = Vec.with_capacity<ResolvedEntry>(taken.len())
+    for e in move taken {
+        if e.id != id { out.push(move e) }
+    }
+    list = move out
+}

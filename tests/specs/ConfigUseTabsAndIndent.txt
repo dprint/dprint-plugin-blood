@@ -1,0 +1,18 @@
+~~ useTabs: true, indentWidth: 2 ~~
+== formats with tabs ==
+pub fn add(a: i64, b: i64) -> i64 {
+    if a > 0 {
+        a + b
+    } else {
+        b
+    }
+}
+
+[expect]
+pub fn add(a: i64, b: i64) -> i64 {
+	if a > 0 {
+		a + b
+	} else {
+		b
+	}
+}

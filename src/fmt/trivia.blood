@@ -1,0 +1,257 @@
+/// Source line index, monotonic comment cursor, and ignore-directive helpers.
+namespace dprint.blood.fmt
+
+/// Precomputed byte offsets of every line start in a source string.
+pub struct LineIndex {
+    pub starts: Vec<u32>,
+    pub len: u32,
+}
+
+pub fn LineIndex.build(src: str) -> LineIndex {
+    let bytes: [u8] = src
+    let n = bytes.len
+    let starts: Vec<u32> = Vec.with_capacity<u32>(n / 32u64 + 4u64)
+    starts.push(0u32)
+    let i: u64 = 0u64
+    while i < n {
+        if bytes[i] == '\n' {
+            starts.push((i + 1u64).to_u32())
+        }
+        i = i + 1u64
+    }
+    LineIndex { starts, len: n.to_u32() }
+}
+
+/// Zero-based line number containing byte offset `off`.
+pub fn LineIndex.line_of(idx: LineIndex, off: u32) -> u32 {
+    let lo: u64 = 0u64
+    let hi: u64 = idx.starts.len()
+    while lo + 1u64 < hi {
+        let mid = lo + (hi - lo) / 2u64
+        if idx.starts[mid] <= off {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    lo.to_u32()
+}
+
+/// Start byte offset of zero-based `line`.
+pub fn LineIndex.line_start(idx: LineIndex, line: u32) -> u32 {
+    let i = line.to_u64()
+    if i < idx.starts.len() { idx.starts[i] } else { idx.len }
+}
+
+/// Exclusive end byte offset (before `\n` / `\r\n`) of zero-based `line`.
+pub fn LineIndex.line_end(idx: LineIndex, src: str, line: u32) -> u32 {
+    let next = line.to_u64() + 1u64
+    let raw_end: u64 = if next < idx.starts.len() {
+        idx.starts[next].to_u64()
+    } else {
+        src.len
+    }
+    let e = raw_end
+    if e > 0u64 && src.byte(e - 1u64) == '\n' { e = e - 1u64 }
+    if e > 0u64 && src.byte(e - 1u64) == '\r' { e = e - 1u64 }
+    e.to_u32()
+}
+
+/// Whether at least one line break separates byte offsets `a` and `b`.
+pub fn LineIndex.has_newline_between(idx: LineIndex, a: u32, b: u32) -> bool {
+    if a >= b { return false }
+    idx.line_of(a) < idx.line_of(b)
+}
+
+/// Whether there is at least one blank line strictly between `a` and `b`.
+pub fn LineIndex.has_blank_line_between(idx: LineIndex, a: u32, b: u32) -> bool {
+    if a >= b { return false }
+    let la = idx.line_of(a)
+    let lb = idx.line_of(b)
+    lb > la + 1u32
+}
+
+/// Whether `src[lo..hi]` contains at least one newline byte.
+pub fn slice_has_newline(src: str, lo: u32, hi: u32) -> bool {
+    let s = lo.to_u64()
+    let e = if hi.to_u64() < src.len { hi.to_u64() } else { src.len }
+    let i = s
+    while i < e {
+        let b = src.byte(i)
+        if b == '\n' || b == '\r' { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+/// Monotonic forward cursor over all `//` and `///` comments in source order.
+/// Because the cursor only moves forward and drains at every delimiter close and EOF,
+/// comments cannot be dropped or duplicated.
+pub struct TriviaCursor {
+    pub comments: Vec<blood.Trivia>,
+    pub idx: u64,
+}
+
+pub fn TriviaCursor.new(move comments: Vec<blood.Trivia>) -> TriviaCursor {
+    TriviaCursor { comments: move comments, idx: 0u64 }
+}
+
+pub fn TriviaCursor.remaining(tc: TriviaCursor) -> u64 {
+    if tc.idx < tc.comments.len() { tc.comments.len() - tc.idx } else { 0u64 }
+}
+
+pub fn TriviaCursor.has_before(tc: TriviaCursor, pos: u32) -> bool {
+    tc.idx < tc.comments.len() && tc.comments[tc.idx].span.lo < pos
+}
+
+pub fn TriviaCursor.has_in(tc: TriviaCursor, lo: u32, hi: u32) -> bool {
+    let i = tc.idx
+    while i < tc.comments.len() {
+        let c = tc.comments[i]
+        if c.span.lo >= hi { return false }
+        if c.span.lo >= lo { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+/// Advance past any comments whose start offset lies strictly before `hi`
+/// (used when a `dprint-ignore` span is emitted verbatim from `src`).
+pub fn TriviaCursor.skip_before(mut tc: TriviaCursor, hi: u32) {
+    while tc.idx < tc.comments.len() && tc.comments[tc.idx].span.lo < hi {
+        tc.idx = tc.idx + 1u64
+    }
+}
+
+/// Normalize a comment's raw source text by stripping trailing horizontal spaces and `\r`.
+pub fn comment_text(src: str, sp: blood.TextSpan) -> str {
+    let lo = sp.lo.to_u64()
+    let hi = if sp.hi.to_u64() <= src.len { sp.hi.to_u64() } else { src.len }
+    while hi > lo {
+        let b = src.byte(hi - 1u64)
+        if b == ' ' || b == '\t' || b == '\r' {
+            hi = hi - 1u64
+        } else {
+            break
+        }
+    }
+    if hi <= lo { "" } else { src[lo..hi].clone() }
+}
+
+/// Whether `comment` (`// ...`) matches an ignore directive such as `dprint-ignore`.
+pub fn comment_matches_directive(src: str, c: blood.Trivia, directive: str) -> bool {
+    if !(c.kind is blood.TriviaKind.LineComment) || directive.len == 0u64 { return false }
+    let raw = comment_text(src, c.span)
+    if !raw.starts_with("//") { return false }
+    let rest = trim_ascii_ws(raw[2u64..raw.len])
+    if rest == directive { return true }
+    if !rest.starts_with(directive) { return false }
+    let after = rest.byte(directive.len)
+    after == ' ' || after == '\t' || after == ':' || after == '-'
+}
+
+/// Whether any leading comment before the first token carries the file-ignore directive.
+pub fn has_file_ignore_comment(
+    src: str,
+    comments: Vec<blood.Trivia>,
+    first_tok_lo: u32,
+    directive: str,
+) -> bool {
+    if directive.len == 0u64 { return false }
+    for c in comments {
+        if c.span.lo >= first_tok_lo { break }
+        if comment_matches_directive(src, c, directive) { return true }
+    }
+    false
+}
+
+/// Result of taking all leading comments before a syntax node at `pos`.
+pub struct LeadingComments {
+    pub docs: Vec<dprint.blood.doc.DocId>,
+    pub has_any: bool,
+    pub ends_with_doc: bool,
+    pub has_ignore_node: bool,
+    pub last_hi: u32,
+}
+
+/// Consume all comments starting before `pos`, preserving blank lines (capped at 1)
+/// between `prev_end` and the first comment and between consecutive comments.
+/// Never inserts a blank line after a `///` doc comment.
+pub fn take_leading_comments(
+    mut arena: dprint.blood.doc.DocArena,
+    src: str,
+    lines: LineIndex,
+    mut trivia: TriviaCursor,
+    pos: u32,
+    prev_end: u32,
+    allow_leading_blank: bool,
+    ignore_node_text: str,
+) -> LeadingComments {
+    let out: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let has_any = false
+    let ends_with_doc = false
+    let has_ignore = false
+    let cur_end = prev_end
+
+    while trivia.idx < trivia.comments.len() && trivia.comments[trivia.idx].span.lo < pos {
+        let c = trivia.comments[trivia.idx]
+        trivia.idx = trivia.idx + 1u64
+        if has_any {
+            if !ends_with_doc && lines.has_blank_line_between(cur_end, c.span.lo) {
+                out.push(arena.blank_line())
+            } else {
+                out.push(arena.hard_line())
+            }
+        } else if allow_leading_blank && prev_end > 0u32
+            && lines.has_blank_line_between(prev_end, c.span.lo) {
+            out.push(arena.blank_line())
+        }
+        let text = comment_text(src, c.span)
+        out.push(arena.text_owned(move text))
+        has_any = true
+        ends_with_doc = c.kind is blood.TriviaKind.DocComment
+        if comment_matches_directive(src, c, ignore_node_text) {
+            has_ignore = true
+        }
+        cur_end = c.span.hi
+    }
+
+    LeadingComments {
+        docs: move out,
+        has_any,
+        ends_with_doc,
+        has_ignore_node: has_ignore,
+        last_hi: cur_end,
+    }
+}
+
+/// Consume a same-line trailing `//` comment immediately following `after_pos`
+/// (strictly before `limit`). Never steals a `///` doc comment.
+pub fn take_trailing_comment(
+    mut arena: dprint.blood.doc.DocArena,
+    src: str,
+    lines: LineIndex,
+    mut trivia: TriviaCursor,
+    after_pos: u32,
+    limit: u32,
+) -> Option<dprint.blood.doc.DocId> {
+    if trivia.idx >= trivia.comments.len() { return Option.None }
+    let c = trivia.comments[trivia.idx]
+    if c.span.lo >= limit || !(c.kind is blood.TriviaKind.LineComment) { return Option.None }
+    if lines.line_of(after_pos) != lines.line_of(c.span.lo) { return Option.None }
+    trivia.idx = trivia.idx + 1u64
+    let text = comment_text(src, c.span)
+    let suffix = arena.text_owned(" ${text}")
+    Option.Some(arena.line_suffix(suffix))
+}
+
+priv fn trim_ascii_ws(s: str) -> str {
+    let lo: u64 = 0u64
+    let hi: u64 = s.len
+    while lo < hi && (s.byte(lo) == ' ' || s.byte(lo) == '\t') { lo = lo + 1u64 }
+    while hi > lo
+        && (s.byte(hi - 1u64) == ' ' || s.byte(hi - 1u64) == '\t' || s.byte(hi - 1u64) == '\r') {
+        hi = hi - 1u64
+    }
+    s[lo..hi].clone()
+}

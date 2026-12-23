@@ -1,0 +1,33 @@
+== unit tests, parameterized tests, and property tests ==
+test "addition is commutative" {
+    assert 1 + 2 == 2 + 1
+}
+
+test "reads environment" provide { std.sys.Env.Empty } {
+    assert true
+}
+
+test "parameterized case"(a: i64, b: i64) {
+    assert a + b == b + a
+}
+
+prop "division bounds"(a: u64, b: u64) where b > 0 provide { std.sys.Clock.Fixed } {
+    assert a / b <= a
+}
+
+[expect]
+test "addition is commutative" {
+    assert 1 + 2 == 2 + 1
+}
+
+test "reads environment" provide { std.sys.Env.Empty } {
+    assert true
+}
+
+test "parameterized case"(a: i64, b: i64) {
+    assert a + b == b + a
+}
+
+prop "division bounds"(a: u64, b: u64) where b > 0 provide { std.sys.Clock.Fixed } {
+    assert a / b <= a
+}

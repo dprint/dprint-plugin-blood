@@ -1,0 +1,326 @@
+/// Formatter for Blood surface patterns (`SurfacePat` / `SurfacePatKind`).
+namespace dprint.blood.fmt
+
+/// Format a `SurfacePatId`, restoring any surrounding parentheses recorded in `pat_parens`.
+pub fn fmt_pat(mut ctx: FmtCtx, id: blood.SurfacePatId) -> dprint.blood.doc.DocId {
+    let raw_id = id.index().to_u32()
+    match ctx.tree.notes.pat_parens.lookup(raw_id) {
+        Option.Some(ps) if ps.len() > 0u64 => fmt_pat_parens(mut ctx, id, ps, ps.len() - 1u64),
+        _ => fmt_pat_inner(mut ctx, id),
+    }
+}
+
+priv fn fmt_pat_parens(
+    mut ctx: FmtCtx,
+    id: blood.SurfacePatId,
+    ps: Vec<blood.TextSpan>,
+    depth: u64,
+) -> dprint.blood.doc.DocId {
+    let sp = ps[depth]
+    let open = ctx.arena.text("(")
+    let close = ctx.arena.text(")")
+    let inner = if depth > 0u64 {
+        fmt_pat_parens(mut ctx, id, ps, depth - 1u64)
+    } else {
+        fmt_pat_inner(mut ctx, id)
+    }
+    if !ctx.trivia.has_before(sp.hi) {
+        return ctx.arena.triple(open, inner, close)
+    }
+    let lead = ctx.leading_comments(sp.hi, sp.lo + 1u32, false)
+    let parts: Vec<dprint.blood.doc.DocId> = [open, inner]
+    if lead.has_any {
+        parts.push(ctx.arena.hard_line())
+        for d in lead.docs { parts.push(d) }
+    }
+    parts.push(close)
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_pat_inner(mut ctx: FmtCtx, id: blood.SurfacePatId) -> dprint.blood.doc.DocId {
+    let pat = ctx.tree.pats[id.index()].clone()
+    let sp = pat.span
+    match pat.kind {
+        blood.SurfacePatKind.Wildcard => ctx.arena.text("_"),
+        blood.SurfacePatKind.Name { path } => ctx.ident_doc(path, sp.lo),
+        blood.SurfacePatKind.Lit { spelling } => ctx.arena.text(spelling),
+        blood.SurfacePatKind.Variant { path, fields, rest, braced } => {
+            let head = ctx.path_doc(path, sp)
+            if braced {
+                let brace_doc = fmt_pat_braced_fields(mut ctx, fields, rest, sp)
+                ctx.arena.triple(head, ctx.arena.text(" "), brace_doc)
+            } else if fields.len() > 0u64 {
+                // never break between variant path and positional `(`
+                let pos_doc = fmt_pat_positional_fields(mut ctx, fields, sp)
+                ctx.arena.pair(head, pos_doc)
+            } else {
+                head
+            }
+        },
+        blood.SurfacePatKind.Tuple { items } => {
+            fmt_pat_tuple(mut ctx, items, sp)
+        },
+        blood.SurfacePatKind.Or { alts } => {
+            fmt_pat_or(mut ctx, alts)
+        },
+        blood.SurfacePatKind.Splice { expr } => {
+            fmt_splice_expr(mut ctx, expr, sp)
+        },
+        blood.SurfacePatKind.QuoteVariant { owner, variant, fields, rest } => {
+            let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+            parts.push(fmt_splice_value(mut ctx, owner, sp.lo))
+            if variant is Option.Some(v) {
+                parts.push(ctx.arena.text("."))
+                if ctx.tree.notes.quote_lit_variants.contains(v.index().to_u32()) {
+                    // `$t.V` where parser synthesized a quoted literal `"V"` with span pointing at `V`
+                    let vsp = ctx.tree.exprs[v.index()].span
+                    parts.push(ctx.arena.text_owned(ctx.slice(vsp.lo, vsp.hi)))
+                } else {
+                    let vsp = ctx.tree.exprs[v.index()].span
+                    let dollar_lo = if vsp.lo > 0u32 { vsp.lo - 1u32 } else { 0u32 }
+                    parts.push(fmt_splice_value(mut ctx, v, dollar_lo))
+                }
+            }
+            if fields.len() > 0u64 || rest
+                || ctx.find_punct_in(sp.lo, sp.hi, blood.Punct.LBrace) is Option.Some {
+                parts.push(ctx.arena.text(" "))
+                parts.push(fmt_pat_braced_fields(mut ctx, fields, rest, sp))
+            }
+            ctx.arena.concat(parts)
+        },
+    }
+}
+
+priv fn fmt_pat_braced_fields(
+    mut ctx: FmtCtx,
+    fields: Vec<blood.SurfacePatField>,
+    rest: bool,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let open_hi = match ctx.find_punct_in(sp.lo, sp.hi, blood.Punct.LBrace) {
+        Option.Some(s) => s.hi,
+        Option.None => sp.lo,
+    }
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+    if fields.len() == 0u64 && !rest {
+        return ctx.empty_delimited("{", "}", open_hi, close_lo)
+    }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(fields.len() + 1u64)
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(fields.len() + 1u64)
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(fields.len() + 1u64)
+    let prev_end = open_hi
+
+    for i in 0..fields.len() {
+        let f = fields[i].clone()
+        let psp = ctx.tree.pats[f.pat.index()].span
+        let flo = if f.shorthand { psp.lo } else {
+            let idx = ctx.token_index_at_or_after(prev_end)
+            if idx < ctx.tokens.len() && ctx.tokens[idx].span.lo < psp.lo {
+                // skip leading comma if sitting on separator
+                let k = idx
+                while k < ctx.tokens.len()
+                    && ctx.tokens[k].kind is blood.Tok.Punct { p: blood.Punct.Comma } {
+                    k = k + 1u64
+                }
+                if k < ctx.tokens.len() { ctx.tokens[k].span.lo } else { psp.lo }
+            } else { psp.lo }
+        }
+        let lead = ctx.leading_comments(flo, prev_end, i > 0u64)
+        let fdoc = if f.shorthand {
+            ctx.ident_doc(f.name, flo)
+        } else {
+            let name_doc = ctx.ident_doc(f.name, flo)
+            let pdoc = fmt_pat(mut ctx, f.pat)
+            ctx.arena.triple(name_doc, ctx.arena.text(": "), pdoc)
+        }
+        let next_limit = if i + 1u64 < fields.len() {
+            ctx.tree.pats[fields[i + 1u64].pat.index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(psp.hi, next_limit)
+        entries.push(ListEntry { doc: fdoc, lo: flo, hi: psp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = psp.hi
+    }
+
+    if rest {
+        let rest_sp = ctx.rfind_punct_in(prev_end, close_lo, blood.Punct.Range) ?? blood.TextSpan {
+            lo: prev_end,
+            hi: close_lo,
+        }
+        let lead = ctx.leading_comments(rest_sp.lo, prev_end, entries.len() > 0u64)
+        let trail = ctx.trailing_comment(rest_sp.hi, close_lo)
+        entries.push(ListEntry { doc: ctx.arena.text(".."), lo: rest_sp.lo, hi: rest_sp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+    }
+
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    // trailing comma after `..` is omitted in flat mode and governed by config in multi-line mode
+    let req_comma = false
+    let trailing_ok = !rest
+    if !trailing_ok {
+        // custom finish when ending in `..` so we never emit `{ .., }` when trailingCommas == Always
+        let n = entries.len()
+        let dangling = ctx.leading_comments(close_lo, entries[n - 1u64].hi, true)
+        let must_break = force_break || dangling.has_any
+        for i in 0..n {
+            if leads[i].has_any || trails[i] is Option.Some { must_break = true }
+        }
+        if ctx.flat_only { must_break = false }
+        let inner: Vec<dprint.blood.doc.DocId> = [ctx.arena.line()]
+        let pe = open_hi
+        for i in 0..n {
+            if i > 0u64 { inner.push(ctx.arena.line()) }
+            if leads[i].has_any {
+                for d in leads[i].docs { inner.push(d) }
+                inner.push(ctx.arena.hard_line())
+            }
+            inner.push(entries[i].doc)
+            if i + 1u64 < n { inner.push(ctx.arena.text(",")) }
+            if trails[i] is Option.Some(tc) { inner.push(tc) }
+            pe = entries[i].hi
+        }
+        if dangling.has_any {
+            inner.push(ctx.arena.hard_line())
+            for d in dangling.docs { inner.push(d) }
+        }
+        let _ = pe
+        let ind = ctx.arena.indent(ctx.arena.concat(inner))
+        let body = ctx.arena.concat(
+            [ctx.arena.text("{"), ind, ctx.arena.line(), ctx.arena.text("}")],
+        )
+        return ctx.arena.group_with(body, must_break)
+    }
+    ctx.finish_comma_list(
+        "{",
+        "}",
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        true,
+        force_break,
+        req_comma,
+        true,
+    )
+}
+
+priv fn fmt_pat_positional_fields(
+    mut ctx: FmtCtx,
+    fields: Vec<blood.SurfacePatField>,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let open_hi = match ctx.find_punct_in(sp.lo, sp.hi, blood.Punct.LParen) {
+        Option.Some(s) => s.hi,
+        Option.None => sp.lo,
+    }
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(fields.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(fields.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(fields.len())
+    let prev_end = open_hi
+    for i in 0..fields.len() {
+        let p = fields[i].pat
+        let psp = ctx.tree.pats[p.index()].span
+        let lead = ctx.leading_comments(psp.lo, prev_end, i > 0u64)
+        let doc = fmt_pat(mut ctx, p)
+        let next_limit = if i + 1u64 < fields.len() {
+            ctx.tree.pats[fields[i + 1u64].pat.index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(psp.hi, next_limit)
+        entries.push(ListEntry { doc, lo: psp.lo, hi: psp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = psp.hi
+    }
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    ctx.finish_comma_list(
+        "(",
+        ")",
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        false,
+        force_break,
+        false,
+        true,
+    )
+}
+
+priv fn fmt_pat_tuple(
+    mut ctx: FmtCtx,
+    items: Vec<blood.SurfacePatId>,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let open_hi = sp.lo + 1u32
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(items.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(items.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(items.len())
+    let prev_end = open_hi
+    for i in 0..items.len() {
+        let p = items[i]
+        let psp = ctx.tree.pats[p.index()].span
+        let lead = ctx.leading_comments(psp.lo, prev_end, i > 0u64)
+        let doc = fmt_pat(mut ctx, p)
+        let next_limit = if i + 1u64 < items.len() {
+            ctx.tree.pats[items[i + 1u64].index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(psp.hi, next_limit)
+        entries.push(ListEntry { doc, lo: psp.lo, hi: psp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = psp.hi
+    }
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    // 1-element tuple patterns `(x,)` always keep their trailing comma
+    let req_comma = items.len() == 1u64
+    ctx.finish_comma_list(
+        "(",
+        ")",
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        false,
+        force_break,
+        req_comma,
+        true,
+    )
+}
+
+priv fn fmt_pat_or(mut ctx: FmtCtx, alts: Vec<blood.SurfacePatId>) -> dprint.blood.doc.DocId {
+    if alts.len() == 0u64 { return dprint.blood.doc.EMPTY_DOC }
+    let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let prev_hi = ctx.tree.pats[alts[0u64].index()].span.hi
+    for i in 0..alts.len() {
+        let p = alts[i]
+        let psp = ctx.tree.pats[p.index()].span
+        if i > 0u64 {
+            let lead = ctx.leading_comments(psp.lo, prev_hi, false)
+            if lead.has_any {
+                parts.push(ctx.arena.hard_line())
+                for d in lead.docs { parts.push(d) }
+                parts.push(ctx.arena.hard_line())
+                parts.push(ctx.arena.text("| "))
+            } else {
+                parts.push(ctx.arena.line())
+                parts.push(ctx.arena.text("| "))
+            }
+        }
+        parts.push(fmt_pat(mut ctx, p))
+        prev_hi = psp.hi
+    }
+    ctx.arena.group(ctx.arena.concat(parts))
+}

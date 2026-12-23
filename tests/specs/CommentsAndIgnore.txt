@@ -1,0 +1,101 @@
+== doc comments, line comments, trailing comments, and empty blocks ==
+// file header note
+
+/// Doc comment for the struct.
+/// Second doc line.
+pub struct Item {
+    /// Field doc.
+    pub id: u64, // trailing field comment
+    // comment before closing brace
+}
+
+pub fn empty_with_comment() {
+    // nothing yet
+}
+
+pub fn trailing_and_inner() -> Vec<u64> {
+    let xs = [
+        // first item
+        1, // one
+        2,
+        // dangling comment
+    ]
+    xs
+}
+// eof comment
+
+[expect]
+// file header note
+
+/// Doc comment for the struct.
+/// Second doc line.
+pub struct Item {
+    /// Field doc.
+    pub id: u64, // trailing field comment
+    // comment before closing brace
+}
+
+pub fn empty_with_comment() {
+    // nothing yet
+}
+
+pub fn trailing_and_inner() -> Vec<u64> {
+    let xs = [
+        // first item
+        1, // one
+        2,
+        // dangling comment
+    ]
+    xs
+}
+// eof comment
+
+== dprint-ignore on items, fields, statements, and match arms ==
+// dprint-ignore
+pub fn   untouched( a:i64,   b:i64 )->i64{a+b}
+
+pub struct Mixed {
+    // dprint-ignore
+    pub   a:   i64,
+    pub   b:   i64,
+}
+
+pub fn stmt_ignore(x: i64) -> i64 {
+    // dprint-ignore
+    let   y  =  x  +   1
+    let   z  =  y  +   2
+    match z {
+        // dprint-ignore
+        0   =>   100,
+        n   =>   n + 1,
+    }
+}
+
+[expect]
+// dprint-ignore
+pub fn   untouched( a:i64,   b:i64 )->i64{a+b}
+
+pub struct Mixed {
+    // dprint-ignore
+    pub   a:   i64,
+    pub b: i64,
+}
+
+pub fn stmt_ignore(x: i64) -> i64 {
+    // dprint-ignore
+    let   y  =  x  +   1
+    let z = y + 2
+    match z {
+        // dprint-ignore
+        0   =>   100,
+        n => n + 1,
+    }
+}
+
+== dprint-ignore-file skips entire file ==
+// dprint-ignore-file
+pub   fn   keep_me( a:i64 )->i64{a+1}
+
+[expect]
+// dprint-ignore-file
+pub   fn   keep_me( a:i64 )->i64{a+1}

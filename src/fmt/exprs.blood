@@ -1,0 +1,1555 @@
+/// Formatter for Blood expressions (`SurfaceExpr` / `SurfaceExprKind`).
+namespace dprint.blood.fmt
+
+/// Format a `SurfaceExprId`, restoring any enclosing parentheses recorded in `expr_parens`.
+pub fn fmt_expr(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
+    let raw_id = id.index().to_u32()
+    match ctx.tree.notes.expr_parens.lookup(raw_id) {
+        Option.Some(ps) if ps.len() > 0u64 => fmt_expr_parens(mut ctx, id, ps, ps.len() - 1u64),
+        _ => fmt_expr_unparen(mut ctx, id),
+    }
+}
+
+/// Format `$ident` or `$(expr)` splice (used in expressions, types, and patterns).
+pub fn fmt_splice_expr(
+    mut ctx: FmtCtx,
+    expr: blood.SurfaceExprId,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    fmt_splice_value(mut ctx, expr, sp.lo)
+}
+
+/// Format `$x` vs `$(expr)` starting at `dollar_lo`.
+pub fn fmt_splice_value(
+    mut ctx: FmtCtx,
+    expr: blood.SurfaceExprId,
+    dollar_lo: u32,
+) -> dprint.blood.doc.DocId {
+    let is_paren = (dollar_lo.to_u64() + 1u64) < ctx.src.len
+        && ctx.src.byte(dollar_lo.to_u64() + 1u64) == '('
+    let inner = fmt_expr(mut ctx, expr)
+    if is_paren {
+        ctx.arena.triple(ctx.arena.text("$("), inner, ctx.arena.text(")"))
+    } else {
+        ctx.arena.pair(ctx.arena.text("$"), inner)
+    }
+}
+
+priv fn fmt_expr_parens(
+    mut ctx: FmtCtx,
+    id: blood.SurfaceExprId,
+    ps: Vec<blood.TextSpan>,
+    depth: u64,
+) -> dprint.blood.doc.DocId {
+    let sp = ps[depth]
+    let open_hi = sp.lo + 1u32
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+
+    let inner_lo: u32 = if depth > 0u64 {
+        ps[depth - 1u64].lo
+    } else {
+        first_token_lo_after(ctx, open_hi, close_lo)
+    }
+    let has_comments = ctx.trivia.has_in(open_hi, close_lo)
+    let lead = ctx.leading_comments(inner_lo, open_hi, false)
+    let inner = if depth > 0u64 {
+        fmt_expr_parens(mut ctx, id, ps, depth - 1u64)
+    } else {
+        fmt_expr_unparen(mut ctx, id)
+    }
+    let trail = ctx.leading_comments(close_lo, inner_lo, true)
+    let multiline = !ctx.flat_only
+        && (has_comments || lead.has_any || trail.has_any
+            || slice_has_newline(ctx.src, open_hi, inner_lo))
+
+    if !multiline {
+        return ctx.arena.triple(ctx.arena.text("("), inner, ctx.arena.text(")"))
+    }
+
+    let body: Vec<dprint.blood.doc.DocId> = [ctx.arena.soft_line()]
+    if lead.has_any {
+        for d in lead.docs { body.push(d) }
+        body.push(ctx.arena.hard_line())
+    }
+    body.push(inner)
+    if trail.has_any {
+        body.push(ctx.arena.hard_line())
+        for d in trail.docs { body.push(d) }
+    }
+    let indented = ctx.arena.indent(ctx.arena.concat(body))
+    let all = ctx.arena.concat(
+        [ctx.arena.text("("), indented, ctx.arena.soft_line(), ctx.arena.text(")")],
+    )
+    ctx.arena.group_with(all, has_comments || lead.has_any || trail.has_any)
+}
+
+priv fn first_token_lo_after(ctx: FmtCtx, after: u32, fallback: u32) -> u32 {
+    let i = ctx.token_index_at_or_after(after)
+    if i < ctx.tokens.len() && ctx.tokens[i].span.lo < fallback {
+        ctx.tokens[i].span.lo
+    } else {
+        fallback
+    }
+}
+
+priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
+    let raw_id = id.index().to_u32()
+
+    // 1. Check lossless surface-fidelity overrides recorded by our parser patches first.
+    if ctx.tree.notes.bytes_lits.contains(raw_id) {
+        let sp = ctx.tree.exprs[id.index()].span
+        return ctx.arena.verbatim(ctx.slice(sp.lo, sp.hi))
+    }
+    if ctx.tree.notes.compound_assigns.lookup(raw_id) is Option.Some(ca) {
+        let lhs = fmt_expr(mut ctx, ca.place)
+        let op_str = blood.pratt_binop_spelling(ca.op)
+        let rhs = fmt_expr(mut ctx, ca.rhs)
+        return ctx.arena.triple(lhs, ctx.arena.text_owned(" ${op_str}= "), rhs)
+    }
+    if ctx.tree.notes.range_exprs.lookup(raw_id) is Option.Some(rg) {
+        // never break before `..` or `..=`
+        let lhs = fmt_expr(mut ctx, rg.lhs)
+        let op = if rg.inclusive { ctx.arena.text("..=") } else { ctx.arena.text("..") }
+        let rhs = fmt_expr(mut ctx, rg.rhs)
+        return ctx.arena.triple(lhs, op, rhs)
+    }
+    if ctx.tree.notes.postfix_catches.lookup(raw_id) is Option.Some(pc) {
+        let expr = ctx.tree.exprs[id.index()].clone()
+        if expr.kind is blood.SurfaceExprKind.Try { arms, pass_on, .. } {
+            let base_doc = fmt_expr(mut ctx, pc.base)
+            // never break before postfix `catch`
+            let arms_doc = fmt_match_arms(
+                mut ctx,
+                arms,
+                pass_on,
+                ctx.tree.exprs[pc.base.index()].span.hi,
+                expr.span.hi,
+            )
+            return ctx.arena.triple(base_doc, ctx.arena.text(" catch "), arms_doc)
+        }
+    }
+    if ctx.tree.notes.numbered_holes.lookup(raw_id) is Option.Some(num) {
+        let expr = ctx.tree.exprs[id.index()].clone()
+        if expr.kind is blood.SurfaceExprKind.Hole { ty: Option.Some(tid), .. } {
+            let head = ctx.arena.text_owned("?${num}: ")
+            return ctx.arena.pair(head, fmt_type(mut ctx, tid))
+        }
+    }
+
+    let expr = ctx.tree.exprs[id.index()].clone()
+    let sp = expr.span
+    match expr.kind {
+        blood.SurfaceExprKind.Lit { spelling } => {
+            if spelling.starts_with("\"\"\"") {
+                ctx.arena.verbatim(spelling)
+            } else {
+                ctx.arena.text(spelling)
+            }
+        },
+        blood.SurfaceExprKind.Format { spelling, parts } => {
+            let lit_lo = find_quoted_lo(ctx, sp.lo, sp.hi)
+            fmt_format_string(mut ctx, spelling, parts, lit_lo)
+        },
+        blood.SurfaceExprKind.TaggedFormat { tag, spelling, parts } => {
+            // zero whitespace between tag and opening quote
+            let tag_doc = fmt_expr(mut ctx, tag)
+            let tag_hi = ctx.tree.exprs[tag.index()].span.hi
+            let str_lo = find_quoted_lo(ctx, tag_hi, sp.hi)
+            let str_doc = fmt_format_string(mut ctx, spelling, parts, str_lo)
+            ctx.arena.pair(tag_doc, str_doc)
+        },
+        blood.SurfaceExprKind.Path { name } => {
+            ctx.ident_doc(name, sp.lo)
+        },
+        blood.SurfaceExprKind.Pinned { name, pin } => {
+            // zero whitespace around `@#`
+            let head = ctx.ident_doc(name, sp.lo)
+            ctx.arena.pair(head, ctx.arena.text_owned("@#${pin}"))
+        },
+        blood.SurfaceExprKind.Unary { op, operand } => {
+            let op_doc = ctx.arena.text(blood.pratt_unop_spelling(op))
+            let inner = fmt_expr(mut ctx, operand)
+            let need_space = op is std.meta.UnOp.Neg && expr_starts_with_minus(ctx.tree, operand)
+            if need_space {
+                ctx.arena.triple(op_doc, ctx.arena.text(" "), inner)
+            } else {
+                ctx.arena.pair(op_doc, inner)
+            }
+        },
+        blood.SurfaceExprKind.Binary { .. } => {
+            fmt_binary_chain(mut ctx, id)
+        },
+        blood.SurfaceExprKind.Field { base, name } => {
+            fmt_member_or_chain(mut ctx, id, base, name, sp)
+        },
+        blood.SurfaceExprKind.Call { callee, type_args, args } => {
+            fmt_call(mut ctx, raw_id, callee, type_args, args, sp)
+        },
+        blood.SurfaceExprKind.DotCall { .. } => {
+            fmt_dot_chain(mut ctx, id)
+        },
+        blood.SurfaceExprKind.Index { base, index } => {
+            // recover original un-hoisted index expression when inside compound assignment
+            let real_index = ctx.tree.notes.hoisted_indices.lookup(raw_id) ?? index
+            let bdoc = fmt_expr(mut ctx, base)
+            let idoc = fmt_expr(mut ctx, real_index)
+            // never break before `[`
+            ctx.arena.concat([bdoc, ctx.arena.text("["), idoc, ctx.arena.text("]")])
+        },
+        blood.SurfaceExprKind.ByteSlice { base, lo, hi } => {
+            let bdoc = fmt_expr(mut ctx, base)
+            let parts: Vec<dprint.blood.doc.DocId> = [bdoc, ctx.arena.text("[")]
+            if lo is Option.Some(lo_id) {
+                parts.push(fmt_expr(mut ctx, lo_id))
+            }
+            match hi {
+                Option.Some(hi_id) => {
+                    match ctx.tree.notes.inclusive_slice_his.lookup(hi_id.index().to_u32()) {
+                        Option.Some(orig_hi) => {
+                            parts.push(ctx.arena.text("..="))
+                            parts.push(fmt_expr(mut ctx, orig_hi))
+                        },
+                        Option.None => {
+                            parts.push(ctx.arena.text(".."))
+                            parts.push(fmt_expr(mut ctx, hi_id))
+                        },
+                    }
+                },
+                Option.None => parts.push(ctx.arena.text("..")),
+            }
+            parts.push(ctx.arena.text("]"))
+            ctx.arena.concat(parts)
+        },
+        blood.SurfaceExprKind.Is { value, pat } => {
+            let vdoc = fmt_expr(mut ctx, value)
+            let pdoc = fmt_pat(mut ctx, pat)
+            ctx.arena.triple(vdoc, ctx.arena.text(" is "), pdoc)
+        },
+        blood.SurfaceExprKind.Closure { params, ret, body } => {
+            fmt_closure_expr(mut ctx, raw_id, params, ret, body, sp)
+        },
+        blood.SurfaceExprKind.Provide { items, body } => {
+            let lbrace = ctx.find_punct_in(
+                sp.lo,
+                ctx.tree.exprs[body.index()].span.lo,
+                blood.Punct.LBrace,
+            )
+            let open_hi = match lbrace { Option.Some(s) => s.hi, Option.None => sp.lo + 8u32 }
+            let rbrace = ctx.rfind_punct_in(
+                open_hi,
+                ctx.tree.exprs[body.index()].span.lo,
+                blood.Punct.RBrace,
+            )
+            let close_lo = match rbrace {
+                Option.Some(s) => s.lo,
+                Option.None => ctx.tree.exprs[body.index()].span.lo,
+            }
+            let items_doc = fmt_arg_list(mut ctx, "{", "}", items, open_hi, close_lo, true)
+            let body_doc = fmt_block(mut ctx, body, false)
+            ctx.arena.concat([ctx.arena.text("provide "), items_doc, ctx.arena.text(" "), body_doc])
+        },
+        blood.SurfaceExprKind.Applied { base, type_args } => {
+            let bdoc = fmt_expr(mut ctx, base)
+            let targs = fmt_type_args(
+                mut ctx,
+                type_args,
+                ctx.tree.exprs[base.index()].span.hi,
+                sp.hi,
+            )
+            ctx.arena.pair(bdoc, targs)
+        },
+        blood.SurfaceExprKind.Return { value } => {
+            match value {
+                Option.Some(v) => ctx.arena.pair(ctx.arena.text("return "), fmt_expr(mut ctx, v)),
+                Option.None => ctx.arena.text("return"),
+            }
+        },
+        blood.SurfaceExprKind.Hole { name, ty } => {
+            let head = ctx.arena.text_owned("$$${name}")
+            match ty {
+                Option.Some(tid) => ctx.arena.triple(
+                    head,
+                    ctx.arena.text(": "),
+                    fmt_type(mut ctx, tid),
+                ),
+                Option.None => head,
+            }
+        },
+        blood.SurfaceExprKind.Quote { body } => {
+            let bdoc = fmt_block(mut ctx, body, false)
+            ctx.arena.pair(ctx.arena.text("quote "), bdoc)
+        },
+        blood.SurfaceExprKind.Splice { expr: inner } => {
+            fmt_splice_value(mut ctx, inner, sp.lo)
+        },
+        blood.SurfaceExprKind.SpliceList { expr: inner } => {
+            let dlo = sp.lo + 2u32
+            ctx.arena.pair(ctx.arena.text(".."), fmt_splice_value(mut ctx, inner, dlo))
+        },
+        blood.SurfaceExprKind.QuoteRecord { head, fields } => {
+            let hdoc = fmt_expr(mut ctx, head)
+            let fdoc = fmt_expr(mut ctx, fields)
+            ctx.arena.concat([hdoc, ctx.arena.text(" { "), fdoc, ctx.arena.text(" }")])
+        },
+        blood.SurfaceExprKind.SpliceField { base, name } => {
+            let bdoc = fmt_expr(mut ctx, base)
+            let bsp = ctx.tree.exprs[base.index()].span
+            let dlo = match ctx.find_punct_in(bsp.hi, sp.hi, blood.Punct.Dollar) {
+                Option.Some(ds) => ds.lo,
+                Option.None => bsp.hi + 1u32,
+            }
+            ctx.arena.triple(bdoc, ctx.arena.text("."), fmt_splice_value(mut ctx, name, dlo))
+        },
+        blood.SurfaceExprKind.ImplicitVariant { name } => {
+            let mdoc = ctx.member_ident_doc(name, sp.lo + 1u32)
+            ctx.arena.pair(ctx.arena.text("."), mdoc)
+        },
+        blood.SurfaceExprKind.QuoteMatch { scrutinee, arms } => {
+            fmt_quote_match(mut ctx, scrutinee, arms, sp)
+        },
+        blood.SurfaceExprKind.TryResult { operand } => {
+            let op_doc = fmt_expr(mut ctx, operand)
+            ctx.arena.pair(ctx.arena.text("try "), op_doc)
+        },
+        blood.SurfaceExprKind.Construct { head, fields, update } => {
+            fmt_construct(mut ctx, head, fields, update, sp)
+        },
+        blood.SurfaceExprKind.Propagate { operand } => {
+            ctx.arena.pair(fmt_expr(mut ctx, operand), ctx.arena.text("?"))
+        },
+        blood.SurfaceExprKind.Fail { value } => {
+            // required space after `fail` (especially before `.Variant`)
+            ctx.arena.pair(ctx.arena.text("fail "), fmt_expr(mut ctx, value))
+        },
+        blood.SurfaceExprKind.Default { operand, fallback } => {
+            let lhs = fmt_expr(mut ctx, operand)
+            let rhs = fmt_expr(mut ctx, fallback)
+            ctx.arena.triple(lhs, ctx.arena.text(" ?? "), rhs)
+        },
+        blood.SurfaceExprKind.Assign { place, value } => {
+            let lhs = fmt_expr(mut ctx, place)
+            let rhs = fmt_expr(mut ctx, value)
+            ctx.arena.triple(lhs, ctx.arena.text(" = "), rhs)
+        },
+        blood.SurfaceExprKind.List { items } => {
+            fmt_expr_list(mut ctx, "[", "]", items, sp, false, false)
+        },
+        blood.SurfaceExprKind.Comprehension { item, pat, ty, source, end, filter } => {
+            let parts: Vec<dprint.blood.doc.DocId> = [
+                ctx.arena.text("["),
+                fmt_expr(mut ctx, item),
+                ctx.arena.text(" for "),
+                fmt_pat(mut ctx, pat),
+            ]
+            if ty is Option.Some(tid) {
+                parts.push(ctx.arena.text(": "))
+                parts.push(fmt_type(mut ctx, tid))
+            }
+            parts.push(ctx.arena.text(" in "))
+            parts.push(fmt_expr(mut ctx, source))
+            if end is Option.Some(eid) {
+                match ctx.tree.notes.inclusive_bounds.lookup(eid.index().to_u32()) {
+                    Option.Some(orig_end) => {
+                        parts.push(ctx.arena.text("..="))
+                        parts.push(fmt_expr(mut ctx, orig_end))
+                    },
+                    Option.None => {
+                        parts.push(ctx.arena.text(".."))
+                        parts.push(fmt_expr(mut ctx, eid))
+                    },
+                }
+            }
+            if filter is Option.Some(fid) {
+                parts.push(ctx.arena.text(" if "))
+                parts.push(fmt_expr(mut ctx, fid))
+            }
+            parts.push(ctx.arena.text("]"))
+            ctx.arena.concat(parts)
+        },
+        blood.SurfaceExprKind.Repeat { value, len } => {
+            let vdoc = fmt_expr(mut ctx, value)
+            ctx.arena.triple(ctx.arena.text("["), vdoc, ctx.arena.text_owned("; ${len}]"))
+        },
+        blood.SurfaceExprKind.Tuple { items } => {
+            // 1-element tuples `(x,)` always keep their trailing comma
+            fmt_expr_list(mut ctx, "(", ")", items, sp, false, items.len() == 1u64)
+        },
+        blood.SurfaceExprKind.Block { .. } => {
+            fmt_block(mut ctx, id, false)
+        },
+        blood.SurfaceExprKind.If { .. } => {
+            fmt_if_chain(mut ctx, id)
+        },
+        blood.SurfaceExprKind.Match { scrutinee, arms } => {
+            let sdoc = fmt_expr(mut ctx, scrutinee)
+            let arms_doc = fmt_match_arms(
+                mut ctx,
+                arms,
+                false,
+                ctx.tree.exprs[scrutinee.index()].span.hi,
+                sp.hi,
+            )
+            ctx.arena.concat([ctx.arena.text("match "), sdoc, ctx.arena.text(" "), arms_doc])
+        },
+        blood.SurfaceExprKind.Try { body, arms, pass_on } => {
+            let bdoc = fmt_block(mut ctx, body, false)
+            let arms_doc = fmt_match_arms(
+                mut ctx,
+                arms,
+                pass_on,
+                ctx.tree.exprs[body.index()].span.hi,
+                sp.hi,
+            )
+            ctx.arena.concat([ctx.arena.text("try "), bdoc, ctx.arena.text(" catch "), arms_doc])
+        },
+        blood.SurfaceExprKind.For { pat, ty, access, start, end, body, otherwise } => {
+            let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("for "), fmt_pat(mut ctx, pat)]
+            if ty is Option.Some(tid) {
+                parts.push(ctx.arena.text(": "))
+                parts.push(fmt_type(mut ctx, tid))
+            }
+            parts.push(ctx.arena.text(" in "))
+            parts.push(ctx.binder_doc(access))
+            parts.push(fmt_expr(mut ctx, start))
+            if end is Option.Some(eid) {
+                match ctx.tree.notes.inclusive_bounds.lookup(eid.index().to_u32()) {
+                    Option.Some(orig_end) => {
+                        parts.push(ctx.arena.text("..="))
+                        parts.push(fmt_expr(mut ctx, orig_end))
+                    },
+                    Option.None => {
+                        parts.push(ctx.arena.text(".."))
+                        parts.push(fmt_expr(mut ctx, eid))
+                    },
+                }
+            }
+            parts.push(ctx.arena.text(" "))
+            parts.push(fmt_block(mut ctx, body, false))
+            if otherwise is Option.Some(eb) {
+                parts.push(ctx.arena.text(" else "))
+                parts.push(fmt_block(mut ctx, eb, false))
+            }
+            ctx.arena.concat(parts)
+        },
+        blood.SurfaceExprKind.TailLoop { init, body } => {
+            let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("loop")]
+            if init.len() > 0u64 {
+                parts.push(ctx.arena.text(" ("))
+                for i in 0..init.len() {
+                    if i > 0u64 { parts.push(ctx.arena.text(", ")) }
+                    let it = init[i].clone()
+                    parts.push(ctx.arena.text(it.name))
+                    if it.ty is Option.Some(tid) {
+                        parts.push(ctx.arena.text(": "))
+                        parts.push(fmt_type(mut ctx, tid))
+                    }
+                    parts.push(ctx.arena.text(" = "))
+                    parts.push(fmt_expr(mut ctx, it.value))
+                }
+                parts.push(ctx.arena.text(")"))
+            }
+            parts.push(ctx.arena.text(" "))
+            parts.push(fmt_block(mut ctx, body, false))
+            ctx.arena.concat(parts)
+        },
+        blood.SurfaceExprKind.While { cond, body } => {
+            let cdoc = fmt_expr(mut ctx, cond)
+            let bdoc = fmt_block(mut ctx, body, false)
+            ctx.arena.concat([ctx.arena.text("while "), cdoc, ctx.arena.text(" "), bdoc])
+        },
+        blood.SurfaceExprKind.Recur { args } => {
+            if args.len() == 0u64 {
+                ctx.arena.text("continue")
+            } else {
+                // never break before `(` in `continue(...)`
+                let adoc = fmt_expr_list(mut ctx, "(", ")", args, sp, false, false)
+                ctx.arena.pair(ctx.arena.text("continue"), adoc)
+            }
+        },
+        blood.SurfaceExprKind.Break { value } => {
+            match value {
+                Option.Some(v) => ctx.arena.pair(ctx.arena.text("break "), fmt_expr(mut ctx, v)),
+                Option.None => ctx.arena.text("break"),
+            }
+        },
+        blood.SurfaceExprKind.Assert { cond } => {
+            // required space after `assert` (especially before `.Variant`)
+            ctx.arena.pair(ctx.arena.text("assert "), fmt_expr(mut ctx, cond))
+        },
+        blood.SurfaceExprKind.Scope { max_concurrency, body } => {
+            let head = match max_concurrency {
+                Option.Some(n) => ctx.arena.text_owned("scope(max_concurrency = ${n}) "),
+                Option.None => ctx.arena.text("scope "),
+            }
+            ctx.arena.pair(head, fmt_block(mut ctx, body, false))
+        },
+        blood.SurfaceExprKind.All { arms } => {
+            let open = ctx.find_punct_in(sp.lo, sp.hi, blood.Punct.LBrace) ?? blood.TextSpan {
+                lo: sp.lo,
+                hi: sp.lo,
+            }
+            let adoc = fmt_expr_list_bounds(
+                mut ctx,
+                "{",
+                "}",
+                arms,
+                open.hi,
+                sp.hi - 1u32,
+                true,
+                false,
+            )
+            ctx.arena.pair(ctx.arena.text("all "), adoc)
+        },
+        blood.SurfaceExprKind.Race { arms, ok_only } => {
+            let kw = if ok_only { "race_ok " } else { "race " }
+            let open = ctx.find_punct_in(sp.lo, sp.hi, blood.Punct.LBrace) ?? blood.TextSpan {
+                lo: sp.lo,
+                hi: sp.lo,
+            }
+            let adoc = fmt_expr_list_bounds(
+                mut ctx,
+                "{",
+                "}",
+                arms,
+                open.hi,
+                sp.hi - 1u32,
+                true,
+                false,
+            )
+            ctx.arena.pair(ctx.arena.text(kw), adoc)
+        },
+        blood.SurfaceExprKind.Fork { body } => {
+            ctx.arena.pair(ctx.arena.text("fork "), fmt_block(mut ctx, body, false))
+        },
+        blood.SurfaceExprKind.WithTimeout { duration, body } => {
+            let ddoc = fmt_expr(mut ctx, duration)
+            let bdoc = fmt_block(mut ctx, body, false)
+            ctx.arena.concat([ctx.arena.text("with_timeout("), ddoc, ctx.arena.text(") "), bdoc])
+        },
+        blood.SurfaceExprKind.Move { value } => {
+            ctx.arena.pair(ctx.arena.text("move "), fmt_expr(mut ctx, value))
+        },
+        blood.SurfaceExprKind.Let { .. }
+        | blood.SurfaceExprKind.LetPat { .. }
+        | blood.SurfaceExprKind.Defer { .. }
+        | blood.SurfaceExprKind.Errdefer { .. } => {
+            // fallback when a block-scoped node appears outside a direct block context
+            fmt_block(mut ctx, id, true)
+        },
+    }
+}
+
+/// Format an interpolated string literal (`"..."` or `"""..."""`), preserving verbatim
+/// text/margins and formatting `${expr}` holes inline.
+priv fn fmt_format_string(
+    mut ctx: FmtCtx,
+    spelling: str,
+    parts: Vec<blood.SurfaceStringPart>,
+    lit_lo: u32,
+) -> dprint.blood.doc.DocId {
+    let lit_hi = lit_lo + spelling.len.to_u32()
+    let is_block = spelling.starts_with("\"\"\"")
+    let out: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let cursor = lit_lo
+
+    for p in parts {
+        if p is blood.SurfaceStringPart.Hole { expr } {
+            let hsp = ctx.tree.exprs[expr.index()].span
+            // bare `$name` hole has `hsp.lo` pointing directly at `$`
+            let is_bare = hsp.lo >= lit_lo && hsp.lo < lit_hi
+                && ctx.src.byte(hsp.lo.to_u64()) == '$'
+            if is_bare {
+                if hsp.hi > cursor {
+                    let chunk = ctx.slice(cursor, hsp.hi)
+                    out.push(
+                        if is_block { ctx.arena.verbatim(chunk) } else {
+                            ctx.arena.text_owned(move chunk)
+                        },
+                    )
+                    cursor = hsp.hi
+                }
+            } else {
+                // `${ ... }` hole: scan backwards from `hsp.lo` for `${` and forwards from `hsp.hi` for `}`
+                let hole_open = find_braced_hole_open(ctx.src, cursor, hsp.lo)
+                let hole_close = find_braced_hole_close(ctx.src, hsp.hi, lit_hi)
+                if hole_open > cursor {
+                    let pre = ctx.slice(cursor, hole_open)
+                    out.push(
+                        if is_block { ctx.arena.verbatim(pre) } else {
+                            ctx.arena.text_owned(move pre)
+                        },
+                    )
+                }
+                out.push(ctx.arena.text("$${"))
+                let prev_flat = ctx.flat_only
+                ctx.flat_only = true
+                let hdoc = fmt_expr(mut ctx, expr)
+                ctx.flat_only = prev_flat
+                out.push(ctx.arena.force_flat(hdoc))
+                out.push(ctx.arena.text("}"))
+                cursor = hole_close
+            }
+        }
+    }
+
+    if cursor < lit_hi {
+        let tail = ctx.slice(cursor, lit_hi)
+        out.push(if is_block { ctx.arena.verbatim(tail) } else { ctx.arena.text_owned(move tail) })
+    }
+    ctx.arena.concat(out)
+}
+
+priv fn find_quoted_lo(ctx: FmtCtx, lo: u32, hi: u32) -> u32 {
+    let i = ctx.token_index_at_or_after(lo)
+    while i < ctx.tokens.len() && ctx.tokens[i].span.lo < hi {
+        if ctx.tokens[i].kind is blood.Tok.Quoted {
+            return ctx.tokens[i].span.lo
+        }
+        i = i + 1u64
+    }
+    lo
+}
+
+priv fn find_braced_hole_open(src: str, min_lo: u32, expr_lo: u32) -> u32 {
+    let i = expr_lo.to_u64()
+    let min_u = min_lo.to_u64()
+    while i > min_u {
+        i = i - 1u64
+        if src.byte(i) == '{' && i > min_u && src.byte(i - 1u64) == '$' {
+            return (i - 1u64).to_u32()
+        }
+    }
+    expr_lo
+}
+
+priv fn find_braced_hole_close(src: str, expr_hi: u32, max_hi: u32) -> u32 {
+    let i = expr_hi.to_u64()
+    let max_u = max_hi.to_u64()
+    while i < max_u {
+        if src.byte(i) == '}' { return (i + 1u64).to_u32() }
+        i = i + 1u64
+    }
+    expr_hi
+}
+
+/// Format a left-associative binary operator chain using `Fill` so long expressions wrap cleanly
+/// with leading operators on continuation lines (`+ beta + gamma`, always spaced `- rhs` / `| rhs`).
+priv fn fmt_binary_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
+    let operands: Vec<blood.SurfaceExprId> = Vec.new<blood.SurfaceExprId>()
+    let ops: Vec<std.meta.BinOp> = Vec.new<std.meta.BinOp>()
+    collect_binary_chain(ctx.tree, root, true, mut operands, mut ops)
+
+    let first_doc = fmt_expr(mut ctx, operands[0u64])
+    let fill_parts: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(
+        operands.len() * 2u64,
+    )
+    let tail_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let has_comments = false
+    let prev_hi = ctx.tree.exprs[operands[0u64].index()].span.hi
+
+    for i in 0..ops.len() {
+        let next_id = operands[i + 1u64]
+        let next_lo = ctx.tree.exprs[next_id.index()].span.lo
+        let lead = ctx.leading_comments(next_lo, prev_hi, false)
+        let op_str = blood.pratt_binop_spelling(ops[i])
+        let rhs_doc = fmt_expr(mut ctx, next_id)
+
+        if lead.has_any {
+            has_comments = true
+            let c_parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.hard_line()]
+            for d in lead.docs { c_parts.push(d) }
+            c_parts.push(ctx.arena.hard_line())
+            c_parts.push(ctx.arena.text_owned("${op_str} "))
+            c_parts.push(rhs_doc)
+            tail_parts.push(ctx.arena.concat(c_parts))
+        } else {
+            let op_rhs = ctx.arena.pair(ctx.arena.text_owned("${op_str} "), rhs_doc)
+            if has_comments {
+                tail_parts.push(ctx.arena.pair(ctx.arena.line(), op_rhs))
+            } else {
+                if fill_parts.len() == 0u64 {
+                    fill_parts.push(first_doc)
+                }
+                fill_parts.push(ctx.arena.line())
+                fill_parts.push(op_rhs)
+            }
+        }
+        prev_hi = ctx.tree.exprs[next_id.index()].span.hi
+    }
+
+    if has_comments {
+        // comments force a multi-line indented continuation chain
+        let prefix = if fill_parts.len() > 0u64 {
+            ctx.arena.indent(ctx.arena.fill(fill_parts))
+        } else {
+            first_doc
+        }
+        let rest = ctx.arena.indent(ctx.arena.concat(tail_parts))
+        return ctx.arena.group_broken(ctx.arena.pair(prefix, rest))
+    }
+
+    // indent continuation lines (everything after the first operand)
+    if fill_parts.len() <= 1u64 {
+        return first_doc
+    }
+    let indented_parts: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(
+        fill_parts.len(),
+    )
+    indented_parts.push(fill_parts[0u64])
+    for j in 1..fill_parts.len() {
+        indented_parts.push(ctx.arena.indent(fill_parts[j]))
+    }
+    ctx.arena.fill(indented_parts)
+}
+
+priv fn collect_binary_chain(
+    tree: blood.Surface,
+    id: blood.SurfaceExprId,
+    is_root: bool,
+    mut operands: Vec<blood.SurfaceExprId>,
+    mut ops: Vec<std.meta.BinOp>,
+) {
+    let raw = id.index().to_u32()
+    if !is_root && tree.notes.expr_parens.lookup(raw) is Option.Some {
+        operands.push(id)
+        return
+    }
+    if tree.exprs[id.index()].kind is blood.SurfaceExprKind.Binary { op, lhs, rhs } {
+        let my_level = binary_chain_group(op)
+        let lhs_raw = lhs.index().to_u32()
+        let lhs_same = !(tree.notes.expr_parens.lookup(lhs_raw) is Option.Some)
+            && (match tree.exprs[lhs.index()].kind {
+                blood.SurfaceExprKind.Binary { op: lop, .. } => binary_chain_group(lop) == my_level,
+                _ => false,
+            })
+        if lhs_same {
+            collect_binary_chain(tree, lhs, false, mut operands, mut ops)
+        } else {
+            operands.push(lhs)
+        }
+        ops.push(op)
+        operands.push(rhs)
+    } else {
+        operands.push(id)
+    }
+}
+
+priv fn binary_chain_group(op: std.meta.BinOp) -> u64 {
+    let lvl = blood.pratt_level(op)
+    // keep `&&` and `||` grouped in multi-line boolean chains when comments split them,
+    // while keeping standard additive/multiplicative/comparison levels separate
+    if lvl == 1u64 || lvl == 2u64 { 1u64 } else { lvl }
+}
+
+/// Format a field access (`a.b`), never breaking before `.Upper`/`.String`/`.Substring`.
+priv fn fmt_member_or_chain(
+    mut ctx: FmtCtx,
+    id: blood.SurfaceExprId,
+    base: blood.SurfaceExprId,
+    name: str,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let _ = id
+    let bdoc = fmt_expr(mut ctx, base)
+    let bsp = ctx.tree.exprs[base.index()].span
+    let mdoc = ctx.member_ident_doc(name, bsp.hi + 1u32)
+    let can_break = member_can_break_before_dot(name, ctx.src, bsp.hi + 1u32)
+    let had_nl = slice_has_newline(ctx.src, bsp.hi, sp.hi)
+    if can_break && had_nl && !ctx.flat_only {
+        let dot_member = ctx.arena.indent(
+            ctx.arena.concat([ctx.arena.hard_line(), ctx.arena.text("."), mdoc]),
+        )
+        ctx.arena.pair(bdoc, dot_member)
+    } else {
+        ctx.arena.triple(bdoc, ctx.arena.text("."), mdoc)
+    }
+}
+
+/// Format a `.method(...)` call chain, preserving explicit multi-line fluent chains
+/// while never breaking before uppercase member names (`Option.Some(...)`).
+priv fn fmt_dot_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
+    let steps: Vec<blood.SurfaceExprId> = Vec.new<blood.SurfaceExprId>()
+    let cur = root
+    loop {
+        let raw = cur.index().to_u32()
+        if steps.len() > 0u64 && ctx.tree.notes.expr_parens.lookup(raw) is Option.Some { break }
+        if ctx.tree.exprs[cur.index()].kind is blood.SurfaceExprKind.DotCall { recv, .. } {
+            steps.push(cur)
+            cur = recv
+            continue
+        }
+        break
+    }
+
+    let base_doc = fmt_expr(mut ctx, cur)
+    let parts: Vec<dprint.blood.doc.DocId> = [base_doc]
+    let force_chain_break = false
+
+    // check if any lowercase step originally broke before `.`
+    let idx = steps.len()
+    while idx > 0u64 {
+        idx = idx - 1u64
+        let step_id = steps[idx]
+        if ctx.tree.exprs[step_id.index()].kind is blood.SurfaceExprKind.DotCall {
+            recv,
+            member,
+            member_hi,
+            ..
+        } {
+            let rhi = ctx.tree.exprs[recv.index()].span.hi
+            if member_can_break_before_dot(member, ctx.src, rhi + 1u32)
+                && slice_has_newline(ctx.src, rhi, member_hi) {
+                force_chain_break = true
+            }
+        }
+    }
+    if ctx.flat_only { force_chain_break = false }
+
+    let k = steps.len()
+    let prev_hi = ctx.tree.exprs[cur.index()].span.hi
+    while k > 0u64 {
+        k = k - 1u64
+        let step_id = steps[k]
+        let raw_step = step_id.index().to_u32()
+        let step_sp = ctx.tree.exprs[step_id.index()].span
+        let blood.SurfaceExprKind.DotCall {
+            member,
+            member_hi,
+            type_args,
+            args,
+            ..
+        } = ctx.tree.exprs[step_id.index()].kind.clone() else { continue }
+        let can_break = member_can_break_before_dot(member, ctx.src, prev_hi + 1u32)
+        let dot_sp = ctx.find_punct_in(prev_hi, member_hi, blood.Punct.Dot) ?? blood.TextSpan {
+            lo: prev_hi,
+            hi: prev_hi,
+        }
+        let lead = ctx.leading_comments(dot_sp.lo, prev_hi, false)
+        let step_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+        if lead.has_any {
+            step_parts.push(ctx.arena.hard_line())
+            for d in lead.docs { step_parts.push(d) }
+            step_parts.push(ctx.arena.hard_line())
+        } else if can_break && force_chain_break {
+            step_parts.push(ctx.arena.hard_line())
+        }
+        step_parts.push(ctx.arena.text("."))
+        step_parts.push(ctx.member_ident_doc(member, dot_sp.hi))
+        let after_head = member_hi
+        if type_args.len() > 0u64 {
+            step_parts.push(fmt_type_args(mut ctx, type_args, member_hi, step_sp.hi))
+            after_head = ctx.tree.types[type_args[type_args.len() - 1u64].index()].span.hi
+        }
+        step_parts.push(fmt_call_args_and_trailing(mut ctx, raw_step, args, after_head, step_sp.hi))
+        let sdoc = ctx.arena.concat(step_parts)
+        if can_break && (force_chain_break || lead.has_any) {
+            parts.push(ctx.arena.indent(sdoc))
+        } else {
+            parts.push(sdoc)
+        }
+        prev_hi = step_sp.hi
+    }
+
+    ctx.arena.concat(parts)
+}
+
+priv fn member_can_break_before_dot(name: str, src: str, after_dot_lo: u32) -> bool {
+    if name.len == 0u64 { return false }
+    if name == "String" || name == "Substring" { return false }
+    if is_raw_ident_at(src, after_dot_lo) { return true }
+    let b = name.byte(0u64)
+    !(b >= 'A' && b <= 'Z')
+}
+
+priv fn fmt_call(
+    mut ctx: FmtCtx,
+    raw_id: u32,
+    callee: blood.SurfaceExprId,
+    type_args: Vec<blood.SurfaceTyId>,
+    args: Vec<blood.SurfaceArg>,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = [fmt_expr(mut ctx, callee)]
+    let callee_hi = ctx.tree.exprs[callee.index()].span.hi
+    let after_head = callee_hi
+    if type_args.len() > 0u64 {
+        if ctx.tree.notes.turbofish_calls.contains(raw_id) {
+            parts.push(ctx.arena.text("::"))
+        }
+        parts.push(fmt_type_args(mut ctx, type_args, callee_hi, sp.hi))
+        after_head = ctx.tree.types[type_args[type_args.len() - 1u64].index()].span.hi
+    }
+    parts.push(fmt_call_args_and_trailing(mut ctx, raw_id, args, after_head, sp.hi))
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_call_args_and_trailing(
+    mut ctx: FmtCtx,
+    raw_id: u32,
+    args: Vec<blood.SurfaceArg>,
+    after_head: u32,
+    call_hi: u32,
+) -> dprint.blood.doc.DocId {
+    let tstyle = ctx.tree.notes.trailing_calls.lookup(raw_id) ?? blood.TrailingCallStyle.None
+    match tstyle {
+        blood.TrailingCallStyle.ParenFreeBrace => {
+            if args.len() > 0u64 {
+                let closure_id = args[args.len() - 1u64].value
+                return ctx.arena.pair(ctx.arena.text(" "), fmt_expr(mut ctx, closure_id))
+            }
+            ctx.arena.text("()")
+        },
+        blood.TrailingCallStyle.BareBrace
+        | blood.TrailingCallStyle.HeaderBrace
+        | blood.TrailingCallStyle.Pipe => {
+            let n = args.len()
+            let closure_id = args[n - 1u64].value
+            let closure_lo = ctx.tree.exprs[closure_id.index()].span.lo
+            let paren_args: Vec<blood.SurfaceArg> = Vec.with_capacity<blood.SurfaceArg>(n - 1u64)
+            for i in 0..(n - 1u64) { paren_args.push(args[i]) }
+            let lparen = ctx.find_punct_in(
+                after_head,
+                closure_lo,
+                blood.Punct.LParen,
+            ) ?? blood.TextSpan { lo: after_head, hi: after_head }
+            let rparen = ctx.rfind_punct_in(
+                lparen.hi,
+                closure_lo,
+                blood.Punct.RParen,
+            ) ?? blood.TextSpan { lo: closure_lo, hi: closure_lo }
+            let adoc = fmt_arg_list(mut ctx, "(", ")", paren_args, lparen.hi, rparen.lo, false)
+            let cdoc = fmt_expr(mut ctx, closure_id)
+            // never break before trailing closure
+            ctx.arena.triple(adoc, ctx.arena.text(" "), cdoc)
+        },
+        blood.TrailingCallStyle.None => {
+            let lparen = ctx.find_punct_in(
+                after_head,
+                call_hi,
+                blood.Punct.LParen,
+            ) ?? blood.TextSpan { lo: after_head, hi: after_head }
+            let close_lo = if call_hi > 0u32 { call_hi - 1u32 } else { call_hi }
+            fmt_arg_list(mut ctx, "(", ")", args, lparen.hi, close_lo, false)
+        },
+    }
+}
+
+/// Format call arguments or `provide { ... }` items, unpacking `labeled_arg_packs` back into `name: value`.
+priv fn fmt_arg_list(
+    mut ctx: FmtCtx,
+    open_str: str,
+    close_str: str,
+    args: Vec<blood.SurfaceArg>,
+    open_hi: u32,
+    close_lo: u32,
+    pad_flat: bool,
+) -> dprint.blood.doc.DocId {
+    if args.len() == 0u64 {
+        return ctx.empty_delimited(open_str, close_str, open_hi, close_lo)
+    }
+
+    let entries: Vec<ListEntry> = Vec.new<ListEntry>()
+    let leads: Vec<LeadingComments> = Vec.new<LeadingComments>()
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.new<Option<dprint.blood.doc.DocId>>()
+    let prev_end = open_hi
+
+    for i in 0..args.len() {
+        let a = args[i]
+        let a_raw = a.value.index().to_u32()
+        // unpack synthetic Construct created by `expr_args_labeled` (`f(a, k: v, k2: v2)`)
+        if ctx.tree.notes.labeled_arg_packs.contains(a_raw) {
+            if ctx.tree.exprs[a.value.index()].kind is blood.SurfaceExprKind.Construct {
+                fields,
+                ..
+            } {
+                let flist = fields.clone()
+                for fi in 0..flist.len() {
+                    let f = flist[fi].clone()
+                    let vsp = ctx.tree.exprs[f.value.index()].span
+                    let flo = find_field_name_lo(ctx, prev_end, vsp.lo)
+                    let lead = ctx.leading_comments(flo, prev_end, entries.len() > 0u64)
+                    let ndoc = ctx.ident_doc(f.name, flo)
+                    let vdoc = fmt_expr(mut ctx, f.value)
+                    let fdoc = ctx.arena.triple(ndoc, ctx.arena.text(": "), vdoc)
+                    let next_limit = if fi + 1u64 < flist.len() {
+                        find_field_name_lo(
+                            ctx,
+                            vsp.hi,
+                            ctx.tree.exprs[flist[fi + 1u64].value.index()].span.lo,
+                        )
+                    } else { close_lo }
+                    let trail = ctx.trailing_comment(vsp.hi, next_limit)
+                    entries.push(ListEntry { doc: fdoc, lo: flo, hi: vsp.hi })
+                    leads.push(move lead)
+                    trails.push(trail)
+                    prev_end = vsp.hi
+                }
+                continue
+            }
+        }
+
+        let vsp = ctx.tree.exprs[a.value.index()].span
+        let alo = if !(a.binder is blood.Binder.View) {
+            find_binder_lo(ctx, prev_end, vsp.lo)
+        } else { vsp.lo }
+        let lead = ctx.leading_comments(alo, prev_end, entries.len() > 0u64)
+        let adoc = ctx.arena.pair(ctx.binder_doc(a.binder), fmt_expr(mut ctx, a.value))
+        let next_limit = if i + 1u64 < args.len() {
+            ctx.tree.exprs[args[i + 1u64].value.index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(vsp.hi, next_limit)
+        entries.push(ListEntry { doc: adoc, lo: alo, hi: vsp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = vsp.hi
+    }
+
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    ctx.finish_comma_list(
+        open_str,
+        close_str,
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        pad_flat,
+        force_break,
+        false,
+        true,
+    )
+}
+
+priv fn find_binder_lo(ctx: FmtCtx, after: u32, before: u32) -> u32 {
+    let i = ctx.token_index_at_or_after(after)
+    while i < ctx.tokens.len() && ctx.tokens[i].span.lo < before {
+        let k = ctx.tokens[i].kind
+        if k is blood.Tok.Keyword { k: blood.Keyword.Mut | blood.Keyword.Move } {
+            return ctx.tokens[i].span.lo
+        }
+        i = i + 1u64
+    }
+    before
+}
+
+priv fn find_field_name_lo(ctx: FmtCtx, after: u32, before: u32) -> u32 {
+    let i = ctx.token_index_at_or_after(after)
+    while i < ctx.tokens.len() && ctx.tokens[i].span.lo < before {
+        if !(ctx.tokens[i].kind is blood.Tok.Punct { p: blood.Punct.Comma }) {
+            return ctx.tokens[i].span.lo
+        }
+        i = i + 1u64
+    }
+    before
+}
+
+priv fn fmt_closure_expr(
+    mut ctx: FmtCtx,
+    raw_id: u32,
+    params: Vec<blood.SurfaceClosureParam>,
+    ret: Option<blood.SurfaceTyId>,
+    body: blood.SurfaceExprId,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let style = ctx.tree.notes.closure_styles.lookup(raw_id) ?? blood.ClosureStyle.Pipe
+    match style {
+        blood.ClosureStyle.BareBlock => {
+            fmt_block(mut ctx, body, false)
+        },
+        blood.ClosureStyle.Pipe => {
+            let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+            if params.len() == 0u64 {
+                parts.push(ctx.arena.text("||"))
+            } else {
+                parts.push(ctx.arena.text("|"))
+                for i in 0..params.len() {
+                    if i > 0u64 { parts.push(ctx.arena.text(", ")) }
+                    parts.push(fmt_closure_param(mut ctx, params[i]))
+                }
+                parts.push(ctx.arena.text("|"))
+            }
+            if ret is Option.Some(r) {
+                parts.push(ctx.arena.text(" -> "))
+                parts.push(fmt_type(mut ctx, r))
+            }
+            parts.push(ctx.arena.text(" "))
+            parts.push(fmt_expr(mut ctx, body))
+            ctx.arena.concat(parts)
+        },
+        blood.ClosureStyle.BraceBinders { arrow_hi } => {
+            fmt_brace_closure(mut ctx, params, Option.None, body, sp, arrow_hi, false)
+        },
+        blood.ClosureStyle.BraceParenRet { arrow_hi } => {
+            fmt_brace_closure(mut ctx, params, ret, body, sp, arrow_hi, true)
+        },
+    }
+}
+
+priv fn fmt_closure_param(mut ctx: FmtCtx, p: blood.SurfaceClosureParam) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = [ctx.binder_doc(p.binder)]
+    if p.name.len == 0u64 {
+        parts.push(ctx.arena.text("_"))
+    } else {
+        let name_lo = if p.binder is blood.Binder.View { p.span.lo } else {
+            first_token_lo_after(ctx, p.span.lo + 3u32, p.span.hi)
+        }
+        parts.push(ctx.ident_doc(p.name, name_lo))
+    }
+    if p.ty is Option.Some(tid) {
+        parts.push(ctx.arena.text(": "))
+        parts.push(fmt_type(mut ctx, tid))
+    }
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_brace_closure(
+    mut ctx: FmtCtx,
+    params: Vec<blood.SurfaceClosureParam>,
+    ret: Option<blood.SurfaceTyId>,
+    body: blood.SurfaceExprId,
+    sp: blood.TextSpan,
+    arrow_hi: u32,
+    paren_ret: bool,
+) -> dprint.blood.doc.DocId {
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+    let header_parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("{ ")]
+    if paren_ret {
+        header_parts.push(ctx.arena.text("("))
+        for i in 0..params.len() {
+            if i > 0u64 { header_parts.push(ctx.arena.text(", ")) }
+            header_parts.push(fmt_closure_param(mut ctx, params[i]))
+        }
+        header_parts.push(ctx.arena.text(")"))
+        if ret is Option.Some(r) {
+            header_parts.push(ctx.arena.text(" -> "))
+            header_parts.push(fmt_type(mut ctx, r))
+        }
+        header_parts.push(ctx.arena.text(" =>"))
+    } else if params.len() == 0u64 {
+        header_parts.push(ctx.arena.text("=>"))
+    } else {
+        for i in 0..params.len() {
+            if i > 0u64 { header_parts.push(ctx.arena.text(", ")) }
+            header_parts.push(fmt_closure_param(mut ctx, params[i]))
+        }
+        header_parts.push(ctx.arena.text(" =>"))
+    }
+    let header = ctx.arena.concat(header_parts)
+
+    let stmts = flatten_block(ctx.tree, ctx.tokens, body)
+    if stmts.len() == 0u64 {
+        if !ctx.trivia.has_before(close_lo) {
+            return ctx.arena.pair(header, ctx.arena.text(" }"))
+        }
+        let inner = fmt_stmt_list(mut ctx, stmts, arrow_hi, close_lo, true)
+        return ctx.arena.concat(
+            [header, ctx.arena.indent(inner), ctx.arena.hard_line(), ctx.arena.text("}")],
+        )
+    }
+
+    // check newline strictly between `=>` and `}` so wrapped headers stay idempotent
+    let body_has_nl = slice_has_newline(ctx.src, arrow_hi, close_lo)
+    let body_has_comments = ctx.trivia.has_in(arrow_hi, close_lo)
+    let can_flat = stmts.len() == 1u64 && !body_has_nl && !body_has_comments
+        && (stmts[0u64] is FlatStmt.Expr)
+
+    if can_flat {
+        let FlatStmt.Expr { id: tail_id } = stmts[0u64] else {
+            return ctx.arena.pair(header, ctx.arena.text(" }"))
+        }
+        let tail_doc = fmt_expr(mut ctx, tail_id)
+        let ind = ctx.arena.indent(ctx.arena.pair(ctx.arena.line(), tail_doc))
+        return ctx.arena.group(
+            ctx.arena.concat([header, ind, ctx.arena.line(), ctx.arena.text("}")]),
+        )
+    }
+
+    let inner = fmt_stmt_list(mut ctx, stmts, arrow_hi, close_lo, true)
+    ctx.arena.concat([header, ctx.arena.indent(inner), ctx.arena.hard_line(), ctx.arena.text("}")])
+}
+
+priv fn fmt_construct(
+    mut ctx: FmtCtx,
+    head: blood.SurfaceExprId,
+    fields: Vec<blood.SurfaceExprField>,
+    update: Option<blood.SurfaceExprId>,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let is_implicit = ctx.tree.exprs[head.index()].kind is blood.SurfaceExprKind.ImplicitVariant {
+        name,
+    }
+        && name == ""
+    let head_doc = if is_implicit {
+        ctx.arena.text(".")
+    } else {
+        ctx.arena.pair(fmt_expr(mut ctx, head), ctx.arena.text(" "))
+    }
+    let head_hi = ctx.tree.exprs[head.index()].span.hi
+    let open = ctx.find_punct_in(head_hi, sp.hi, blood.Punct.LBrace) ?? blood.TextSpan {
+        lo: head_hi,
+        hi: head_hi,
+    }
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+
+    if fields.len() == 0u64 && update is Option.None {
+        return ctx.arena.pair(head_doc, ctx.empty_delimited("{", "}", open.hi, close_lo))
+    }
+
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(fields.len() + 1u64)
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(fields.len() + 1u64)
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(fields.len() + 1u64)
+    let prev_end = open.hi
+
+    for i in 0..fields.len() {
+        let f = fields[i].clone()
+        let vsp = ctx.tree.exprs[f.value.index()].span
+        let flo = if f.shorthand { vsp.lo } else { find_field_name_lo(ctx, prev_end, vsp.lo) }
+        let lead = ctx.leading_comments(flo, prev_end, i > 0u64)
+        let fdoc = if f.shorthand {
+            ctx.ident_doc(f.name, flo)
+        } else {
+            let ndoc = ctx.ident_doc(f.name, flo)
+            let vdoc = fmt_expr(mut ctx, f.value)
+            ctx.arena.triple(ndoc, ctx.arena.text(": "), vdoc)
+        }
+        let next_limit = if i + 1u64 < fields.len() {
+            let nf = fields[i + 1u64]
+            let nvsp = ctx.tree.exprs[nf.value.index()].span
+            if nf.shorthand { nvsp.lo } else { find_field_name_lo(ctx, vsp.hi, nvsp.lo) }
+        } else if update is Option.Some(u) {
+            let usp = ctx.tree.exprs[u.index()].span
+            match ctx.rfind_punct_in(vsp.hi, usp.lo, blood.Punct.Range) {
+                Option.Some(rs) => rs.lo,
+                Option.None => usp.lo,
+            }
+        } else { close_lo }
+        let trail = ctx.trailing_comment(vsp.hi, next_limit)
+        entries.push(ListEntry { doc: fdoc, lo: flo, hi: vsp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = vsp.hi
+    }
+
+    if update is Option.Some(u) {
+        let usp = ctx.tree.exprs[u.index()].span
+        let rlo = match ctx.rfind_punct_in(prev_end, usp.lo, blood.Punct.Range) {
+            Option.Some(rs) => rs.lo,
+            Option.None => usp.lo,
+        }
+        let lead = ctx.leading_comments(rlo, prev_end, entries.len() > 0u64)
+        let udoc = ctx.arena.pair(ctx.arena.text(".."), fmt_expr(mut ctx, u))
+        let trail = ctx.trailing_comment(usp.hi, close_lo)
+        entries.push(ListEntry { doc: udoc, lo: rlo, hi: usp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+    }
+
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open.hi, entries[0u64].lo)
+    let brace_doc = ctx.finish_comma_list(
+        "{",
+        "}",
+        open.hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        true,
+        force_break,
+        false,
+        true,
+    )
+    ctx.arena.pair(head_doc, brace_doc)
+}
+
+priv fn fmt_expr_list(
+    mut ctx: FmtCtx,
+    open_str: str,
+    close_str: str,
+    items: Vec<blood.SurfaceExprId>,
+    sp: blood.TextSpan,
+    pad_flat: bool,
+    req_comma: bool,
+) -> dprint.blood.doc.DocId {
+    let open = ctx.find_punct_in(
+        sp.lo,
+        sp.hi,
+        if open_str == "(" { blood.Punct.LParen } else { blood.Punct.LBracket },
+    ) ?? blood.TextSpan { lo: sp.lo, hi: sp.lo + 1u32 }
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+    fmt_expr_list_bounds(
+        mut ctx,
+        open_str,
+        close_str,
+        items,
+        open.hi,
+        close_lo,
+        pad_flat,
+        req_comma,
+    )
+}
+
+priv fn fmt_expr_list_bounds(
+    mut ctx: FmtCtx,
+    open_str: str,
+    close_str: str,
+    items: Vec<blood.SurfaceExprId>,
+    open_hi: u32,
+    close_lo: u32,
+    pad_flat: bool,
+    req_comma: bool,
+) -> dprint.blood.doc.DocId {
+    if items.len() == 0u64 {
+        return ctx.empty_delimited(open_str, close_str, open_hi, close_lo)
+    }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(items.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(items.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(items.len())
+    let prev_end = open_hi
+    for i in 0..items.len() {
+        let it = items[i]
+        let isp = ctx.tree.exprs[it.index()].span
+        let lead = ctx.leading_comments(isp.lo, prev_end, i > 0u64)
+        let doc = if lead.has_ignore_node {
+            ctx.emit_verbatim_span(isp.lo, isp.hi)
+        } else {
+            fmt_expr(mut ctx, it)
+        }
+        let next_limit = if i + 1u64 < items.len() {
+            ctx.tree.exprs[items[i + 1u64].index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(isp.hi, next_limit)
+        entries.push(ListEntry { doc, lo: isp.lo, hi: isp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = isp.hi
+    }
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    ctx.finish_comma_list(
+        open_str,
+        close_str,
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        pad_flat,
+        force_break,
+        req_comma,
+        true,
+    )
+}
+
+priv fn fmt_if_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let cur = root
+    let first = true
+    loop {
+        let expr = ctx.tree.exprs[cur.index()].clone()
+        let blood.SurfaceExprKind.If { cond, then_branch, else_branch } = expr.kind else { break }
+        if first {
+            parts.push(ctx.arena.text("if "))
+            first = false
+        } else {
+            parts.push(ctx.arena.text(" else if "))
+        }
+        parts.push(fmt_expr(mut ctx, cond))
+        parts.push(ctx.arena.text(" "))
+        parts.push(fmt_block(mut ctx, then_branch, false))
+        match else_branch {
+            Option.None => break,
+            Option.Some(eb) => {
+                if ctx.tree.exprs[eb.index()].kind is blood.SurfaceExprKind.If {
+                    cur = eb
+                    continue
+                }
+                parts.push(ctx.arena.text(" else "))
+                parts.push(fmt_block(mut ctx, eb, false))
+                break
+            },
+        }
+    }
+    ctx.arena.concat(parts)
+}
+
+/// Format `{ pat => body, ... }` for `match`, `try ... catch`, and postfix `catch`.
+/// Always comma-separates arms so `.Variant =>` cannot attach to the previous arm's body.
+priv fn fmt_match_arms(
+    mut ctx: FmtCtx,
+    arms: Vec<blood.SurfaceArm>,
+    pass_on: bool,
+    after_head: u32,
+    hi: u32,
+) -> dprint.blood.doc.DocId {
+    let open = ctx.find_punct_in(after_head, hi, blood.Punct.LBrace) ?? blood.TextSpan {
+        lo: after_head,
+        hi: after_head,
+    }
+    let close_lo = if hi > 0u32 { hi - 1u32 } else { hi }
+    let total = arms.len() + (if pass_on { 1u64 } else { 0u64 })
+    if total == 0u64 {
+        return ctx.empty_delimited("{", "}", open.hi, close_lo)
+    }
+
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(total)
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(total)
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(total)
+    let prev_end = open.hi
+
+    for i in 0..arms.len() {
+        let arm = arms[i]
+        let psp = ctx.tree.pats[arm.pat.index()].span
+        let bsp = ctx.tree.exprs[arm.body.index()].span
+        let lead = ctx.leading_comments(psp.lo, prev_end, i > 0u64)
+        let adoc = if lead.has_ignore_node {
+            ctx.emit_verbatim_span(psp.lo, bsp.hi)
+        } else {
+            fmt_single_arm(mut ctx, arm)
+        }
+        let next_limit = if i + 1u64 < arms.len() {
+            ctx.tree.pats[arms[i + 1u64].pat.index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(bsp.hi, next_limit)
+        entries.push(ListEntry { doc: adoc, lo: psp.lo, hi: bsp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = bsp.hi
+    }
+
+    if pass_on {
+        let wild_lo = first_token_lo_after(ctx, prev_end, close_lo)
+        let qsp = ctx.rfind_punct_in(wild_lo, close_lo, blood.Punct.Question) ?? blood.TextSpan {
+            lo: wild_lo,
+            hi: close_lo,
+        }
+        let lead = ctx.leading_comments(wild_lo, prev_end, entries.len() > 0u64)
+        let trail = ctx.trailing_comment(qsp.hi, close_lo)
+        entries.push(ListEntry { doc: ctx.arena.text("_ => ?"), lo: wild_lo, hi: qsp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+    }
+
+    let force_break = slice_has_newline(ctx.src, open.hi, close_lo)
+    ctx.finish_comma_list(
+        "{",
+        "}",
+        open.hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        true,
+        force_break,
+        false,
+        true,
+    )
+}
+
+priv fn fmt_single_arm(mut ctx: FmtCtx, arm: blood.SurfaceArm) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = [fmt_pat(mut ctx, arm.pat)]
+    if arm.guard is Option.Some(g) {
+        parts.push(ctx.arena.text(" if "))
+        parts.push(fmt_expr(mut ctx, g))
+    }
+    parts.push(ctx.arena.text(" => "))
+    parts.push(fmt_expr(mut ctx, arm.body))
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_quote_match(
+    mut ctx: FmtCtx,
+    scrutinee: blood.SurfaceExprId,
+    arms: Vec<blood.SurfaceQuoteArm>,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let sdoc = fmt_expr(mut ctx, scrutinee)
+    let after_head = ctx.tree.exprs[scrutinee.index()].span.hi
+    let open = ctx.find_punct_in(after_head, sp.hi, blood.Punct.LBrace) ?? blood.TextSpan {
+        lo: after_head,
+        hi: after_head,
+    }
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(arms.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(arms.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(arms.len())
+    let prev_end = open.hi
+
+    for i in 0..arms.len() {
+        match arms[i] {
+            blood.SurfaceQuoteArm.Splice { expr } => {
+                let esp = ctx.tree.exprs[expr.index()].span
+                let rlo = match ctx.rfind_punct_in(prev_end, esp.lo, blood.Punct.Range) {
+                    Option.Some(rs) => rs.lo,
+                    Option.None => esp.lo,
+                }
+                let lead = ctx.leading_comments(rlo, prev_end, i > 0u64)
+                let dlo = match ctx.find_punct_in(rlo, esp.lo, blood.Punct.Dollar) {
+                    Option.Some(ds) => ds.lo,
+                    Option.None => rlo + 2u32,
+                }
+                let adoc = ctx.arena.pair(
+                    ctx.arena.text(".."),
+                    fmt_splice_value(mut ctx, expr, dlo),
+                )
+                let next_limit = quote_arm_next_lo(ctx.tree, arms, i + 1u64, close_lo)
+                let trail = ctx.trailing_comment(esp.hi, next_limit)
+                entries.push(ListEntry { doc: adoc, lo: rlo, hi: esp.hi })
+                leads.push(move lead)
+                trails.push(trail)
+                prev_end = esp.hi
+            },
+            blood.SurfaceQuoteArm.Arm { arm } => {
+                let psp = ctx.tree.pats[arm.pat.index()].span
+                let bsp = ctx.tree.exprs[arm.body.index()].span
+                let lead = ctx.leading_comments(psp.lo, prev_end, i > 0u64)
+                let adoc = fmt_single_arm(mut ctx, arm)
+                let next_limit = quote_arm_next_lo(ctx.tree, arms, i + 1u64, close_lo)
+                let trail = ctx.trailing_comment(bsp.hi, next_limit)
+                entries.push(ListEntry { doc: adoc, lo: psp.lo, hi: bsp.hi })
+                leads.push(move lead)
+                trails.push(trail)
+                prev_end = bsp.hi
+            },
+        }
+    }
+
+    let force_break = slice_has_newline(ctx.src, open.hi, close_lo)
+    let arms_doc = ctx.finish_comma_list(
+        "{",
+        "}",
+        open.hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        true,
+        force_break,
+        false,
+        true,
+    )
+    ctx.arena.concat([ctx.arena.text("match "), sdoc, ctx.arena.text(" "), arms_doc])
+}
+
+priv fn quote_arm_next_lo(
+    tree: blood.Surface,
+    arms: Vec<blood.SurfaceQuoteArm>,
+    idx: u64,
+    fallback: u32,
+) -> u32 {
+    if idx >= arms.len() { return fallback }
+    match arms[idx] {
+        blood.SurfaceQuoteArm.Splice { expr } => {
+            let lo = tree.exprs[expr.index()].span.lo
+            if lo >= 3u32 { lo - 3u32 } else { 0u32 }
+        },
+        blood.SurfaceQuoteArm.Arm { arm } => tree.pats[arm.pat.index()].span.lo,
+    }
+}

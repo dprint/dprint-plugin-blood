@@ -1,0 +1,37 @@
+== trait with generics, required and default methods ==
+pub trait Container<T: ?Discard = u64> {
+    pub fn len(this: Self) -> u64;
+
+    pub fn is_empty(this: Self) -> bool {
+        this.len() == 0
+    }
+}
+
+[expect]
+pub trait Container<T: ?Discard = u64> {
+    pub fn len(this: Self) -> u64
+
+    pub fn is_empty(this: Self) -> bool {
+        this.len() == 0
+    }
+}
+
+== generic impl and derived impl preserving semicolon ==
+impl<T: ?Discard + Eq> Eq for Box<T> {
+    pub fn eq(a: Box<T>, b: Box<T>) -> bool {
+        a.value == b.value
+    }
+}
+
+@derive
+impl<T: Eq> Eq for Pair<T>;
+
+[expect]
+impl<T: ?Discard + Eq> Eq for Box<T> {
+    pub fn eq(a: Box<T>, b: Box<T>) -> bool {
+        a.value == b.value
+    }
+}
+
+@derive
+impl<T: Eq> Eq for Pair<T>;

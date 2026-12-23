@@ -1,0 +1,99 @@
+== function visibility, attributes, generics, and binders ==
+@inline
+@budget(max_steps:   1000)
+pub fn transform<T: ?Discard + Eq, U>(
+    x: T,
+    mut out: Vec<U>,
+    move src: Vec<T>,
+    _: u64 = 0,
+) -> u64 {
+    0
+}
+
+[expect]
+@inline
+@budget(max_steps: 1000)
+pub fn transform<T: ?Discard + Eq, U>(
+    x: T,
+    mut out: Vec<U>,
+    move src: Vec<T>,
+    _: u64 = 0,
+) -> u64 {
+    0
+}
+
+== function effects: from, needs, fails, and error forwarding ==
+pub fn apply<T, U>(xs: [T], f: T -> U fails E) -> Vec<U> from { xs } fails E {
+    []
+}
+
+priv fn run() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    ()
+}
+
+pub fn borrow_view(a: str, b: str) -> view str from a, b {
+    a
+}
+
+[expect]
+pub fn apply<T, U>(xs: [T], f: T -> U fails E) -> Vec<U> from { xs } fails E {
+    []
+}
+
+priv fn run() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    ()
+}
+
+pub fn borrow_view(a: str, b: str) -> view str from a, b {
+    a
+}
+
+== function contracts: requires and ensures ==
+pub fn clamp(x: i64, lo: i64, hi: i64) -> i64
+    requires lo <= hi
+    ensures { r => r >= lo && r <= hi }
+{
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn positive(x: i64) -> i64 requires x > 0 { x }
+
+[expect]
+pub fn clamp(x: i64, lo: i64, hi: i64) -> i64
+    requires lo <= hi
+    ensures { r => r >= lo && r <= hi } {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn positive(x: i64) -> i64 requires x > 0 { x }
+
+== intrinsic declaration and companion methods ==
+@inline
+pub fn u64.wrapping_add(a: u64, b: u64) -> u64 = @intrinsic("wrapping_add");
+
+pub fn Point.distance(a: Point, b: Point) -> f64 {
+    0.0
+}
+
+[expect]
+@inline
+pub fn u64.wrapping_add(a: u64, b: u64) -> u64 = @intrinsic("wrapping_add")
+
+pub fn Point.distance(a: Point, b: Point) -> f64 {
+    0.0
+}
+
+== long function parameter list wraps ==
+pub fn very_long_function_name(first_parameter: u64, second_parameter: u64, third_parameter: u64, fourth_parameter: u64) -> u64 {
+    first_parameter + second_parameter + third_parameter + fourth_parameter
+}
+
+[expect]
+pub fn very_long_function_name(
+    first_parameter: u64,
+    second_parameter: u64,
+    third_parameter: u64,
+    fourth_parameter: u64,
+) -> u64 {
+    first_parameter + second_parameter + third_parameter + fourth_parameter
+}

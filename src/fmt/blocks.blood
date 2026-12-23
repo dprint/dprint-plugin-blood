@@ -1,0 +1,521 @@
+/// Block flattening, statement formatting, and Blood semicolon disambiguation.
+namespace dprint.blood.fmt
+
+/// One flattened statement inside a braced block `{ ... }`.
+pub enum FlatStmt {
+    LetName {
+        lo: u32,
+        hi: u32,
+        name: str,
+        name_lo: u32,
+        ty: Option<blood.SurfaceTyId>,
+        value: blood.SurfaceExprId,
+    },
+    LetPat {
+        lo: u32,
+        hi: u32,
+        is_assert: bool,
+        pat: blood.SurfacePatId,
+        ty: Option<blood.SurfaceTyId>,
+        value: blood.SurfaceExprId,
+        otherwise: Option<blood.SurfaceExprId>,
+    },
+    Defer {
+        lo: u32,
+        hi: u32,
+        on_fail: bool,
+        action: blood.SurfaceExprId,
+    },
+    Expr {
+        id: blood.SurfaceExprId,
+    },
+}
+
+/// Flatten a parsed `SurfaceExprKind.Block` (including folded `Let`/`LetPat`/`Defer`/`Errdefer`
+/// and synthetic continuation blocks) into a linear sequence of statements in source order.
+pub fn flatten_block(
+    tree: blood.Surface,
+    tokens: Vec<blood.LexToken>,
+    block_id: blood.SurfaceExprId,
+) -> Vec<FlatStmt> {
+    let out: Vec<FlatStmt> = Vec.new<FlatStmt>()
+    if tree.notes.empty_blocks.contains(block_id.index().to_u32()) {
+        return out
+    }
+    flatten_block_into(tree, tokens, block_id, true, mut out)
+    out
+}
+
+/// Format a braced `{ ... }` block, preserving single-line short blocks when they fit `lineWidth`,
+/// wrapping long blocks cleanly, preserving comments and blank lines, and inserting required
+/// disambiguating semicolons.
+pub fn fmt_block(
+    mut ctx: FmtCtx,
+    block_id: blood.SurfaceExprId,
+    force_multiline: bool,
+) -> dprint.blood.doc.DocId {
+    let sp = ctx.tree.exprs[block_id.index()].span
+    let open_hi = sp.lo + 1u32
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+
+    if ctx.tree.notes.empty_blocks.contains(block_id.index().to_u32()) {
+        return ctx.empty_delimited("{", "}", open_hi, close_lo)
+    }
+
+    let stmts = flatten_block(ctx.tree, ctx.tokens, block_id)
+    if stmts.len() == 0u64 {
+        return ctx.empty_delimited("{", "}", open_hi, close_lo)
+    }
+
+    let is_single_tail = stmts.len() == 1u64 && !force_multiline
+        && !slice_has_newline(ctx.src, open_hi, close_lo) && !ctx.trivia.has_in(open_hi, close_lo)
+        && (match stmts[0u64] {
+            FlatStmt.Expr { .. } => true,
+            _ => false,
+        })
+
+    if is_single_tail {
+        let FlatStmt.Expr { id: tail_id } = stmts[0u64] else { return ctx.arena.text("{}") }
+        let tail_doc = fmt_expr(mut ctx, tail_id)
+        // `..$stmts` in a single-line block requires a terminating `;` per `parse_brace_rest`
+        let is_splice_list = ctx.tree.exprs[tail_id.index()].kind is blood.SurfaceExprKind.SpliceList
+        let tail_full = if is_splice_list { ctx.arena.pair(tail_doc, ctx.arena.text(";")) } else {
+            tail_doc
+        }
+        let inner = ctx.arena.indent(ctx.arena.pair(ctx.arena.line(), tail_full))
+        let body = ctx.arena.concat(
+            [ctx.arena.text("{"), inner, ctx.arena.line(), ctx.arena.text("}")],
+        )
+        return ctx.arena.group(body)
+    }
+
+    let inner = fmt_stmt_list(mut ctx, stmts, open_hi, close_lo, true)
+    let indented = ctx.arena.indent(inner)
+    ctx.arena.concat([ctx.arena.text("{"), indented, ctx.arena.hard_line(), ctx.arena.text("}")])
+}
+
+/// Format statements inside a block or brace closure body starting after `open_hi` and ending before `close_lo`.
+pub fn fmt_stmt_list(
+    mut ctx: FmtCtx,
+    stmts: Vec<FlatStmt>,
+    open_hi: u32,
+    close_lo: u32,
+    leading_newline: bool,
+) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let n = stmts.len()
+    let prev_hi = open_hi
+
+    for i in 0..n {
+        let st = stmts[i].clone()
+        let (slo, shi) = stmt_span(ctx.tree, st)
+        let lead = ctx.leading_comments(slo, prev_hi, i > 0u64)
+
+        let lead_starts_blank = lead.has_any && lead.docs.len() > 0u64
+            && (ctx.arena.nodes[lead.docs[0u64].raw.to_u64()] is dprint.blood.doc.DocNode.BlankLine)
+        if i == 0u64 {
+            if leading_newline && !lead_starts_blank { parts.push(ctx.arena.hard_line()) }
+        } else if lead_starts_blank {
+            // `lead.docs[0]` already carries the blank line
+            ()
+        } else if !lead.has_any && ctx.lines.has_blank_line_between(prev_hi, slo) {
+            parts.push(ctx.arena.blank_line())
+        } else {
+            parts.push(ctx.arena.hard_line())
+        }
+
+        if lead.has_any {
+            for d in lead.docs { parts.push(d) }
+            if !lead.ends_with_doc && ctx.lines.has_blank_line_between(lead.last_hi, slo) {
+                parts.push(ctx.arena.blank_line())
+            } else {
+                parts.push(ctx.arena.hard_line())
+            }
+        }
+
+        let is_last = i + 1u64 == n
+        let next_limit = if !is_last { stmt_span(ctx.tree, stmts[i + 1u64]).0 } else { close_lo }
+        let need_semi = if !is_last {
+            let next_is_tail = i + 2u64 == n
+            stmt_needs_disambiguating_semi(ctx, st, stmts[i + 1u64], next_is_tail)
+        } else { false }
+
+        if lead.has_ignore_node {
+            // preserve ignored statement verbatim up to the end of its source span
+            let raw_hi = stmt_ignore_end(ctx, shi, next_limit)
+            parts.push(ctx.emit_verbatim_span(slo, raw_hi))
+            if ctx.trailing_comment(raw_hi, next_limit) is Option.Some(tc) {
+                parts.push(tc)
+            }
+            prev_hi = raw_hi
+            continue
+        }
+
+        let sdoc = fmt_flat_stmt(mut ctx, st)
+        parts.push(sdoc)
+        if need_semi {
+            parts.push(ctx.arena.text(";"))
+        }
+        if ctx.trailing_comment(shi, next_limit) is Option.Some(tc) {
+            parts.push(tc)
+        }
+        prev_hi = shi
+    }
+
+    let dangling = ctx.leading_comments(close_lo, prev_hi, n > 0u64)
+    if dangling.has_any {
+        let dang_starts_blank = dangling.docs.len() > 0u64
+            && (ctx.arena.nodes[dangling.docs[0u64].raw.to_u64()] is dprint.blood.doc.DocNode.BlankLine)
+        if (n > 0u64 || leading_newline) && !dang_starts_blank {
+            parts.push(ctx.arena.hard_line())
+        }
+        for d in dangling.docs { parts.push(d) }
+    }
+
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_flat_stmt(mut ctx: FmtCtx, st: FlatStmt) -> dprint.blood.doc.DocId {
+    match st {
+        FlatStmt.LetName { name, name_lo, ty, value, .. } => {
+            let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("let ")]
+            parts.push(ctx.ident_doc(name, name_lo))
+            if ty is Option.Some(tid) {
+                parts.push(ctx.arena.text(": "))
+                parts.push(fmt_type(mut ctx, tid))
+            }
+            parts.push(ctx.arena.text(" = "))
+            parts.push(fmt_expr(mut ctx, value))
+            ctx.arena.concat(parts)
+        },
+        FlatStmt.LetPat { is_assert, pat, ty, value, otherwise, .. } => {
+            let parts: Vec<dprint.blood.doc.DocId> = [
+                if is_assert { ctx.arena.text("let assert ") } else { ctx.arena.text("let ") },
+            ]
+            parts.push(fmt_pat(mut ctx, pat))
+            if ty is Option.Some(tid) {
+                parts.push(ctx.arena.text(": "))
+                parts.push(fmt_type(mut ctx, tid))
+            }
+            parts.push(ctx.arena.text(" = "))
+            parts.push(fmt_expr(mut ctx, value))
+            if !is_assert {
+                if otherwise is Option.Some(else_blk) {
+                    parts.push(ctx.arena.text(" else "))
+                    parts.push(fmt_block(mut ctx, else_blk, false))
+                }
+            }
+            ctx.arena.concat(parts)
+        },
+        FlatStmt.Defer { on_fail, action, .. } => {
+            // never break between `defer`/`errdefer` and its action
+            let kw = if on_fail { ctx.arena.text("errdefer ") } else { ctx.arena.text("defer ") }
+            let act = fmt_expr(mut ctx, action)
+            ctx.arena.pair(kw, act)
+        },
+        FlatStmt.Expr { id } => {
+            fmt_expr(mut ctx, id)
+        },
+    }
+}
+
+priv fn flatten_block_into(
+    tree: blood.Surface,
+    tokens: Vec<blood.LexToken>,
+    expr_id: blood.SurfaceExprId,
+    is_block_root: bool,
+    mut out: Vec<FlatStmt>,
+) {
+    let raw_id = expr_id.index().to_u32()
+    // compound assignment with hoisted temps is represented as outer Let(__idx0, ...);
+    // never flatten it as a real `let` statement!
+    if tree.notes.compound_assigns.lookup(raw_id) is Option.Some {
+        out.push(FlatStmt.Expr { id: expr_id })
+        return
+    }
+    let expr = tree.exprs[expr_id.index()].clone()
+    match expr.kind {
+        blood.SurfaceExprKind.Block { stmts, tail } => {
+            if !is_block_root && !tree.notes.synthetic_blocks.contains(raw_id) {
+                out.push(FlatStmt.Expr { id: expr_id })
+                return
+            }
+            for s in stmts {
+                out.push(FlatStmt.Expr { id: s })
+            }
+            if tail is Option.Some(t) {
+                // empty block synthesized `()` has lo == hi; skip if synthetic continuation was empty
+                let tsp = tree.exprs[t.index()].span
+                if tsp.lo == tsp.hi
+                    && tree.exprs[t.index()].kind is blood.SurfaceExprKind.Lit { spelling: "()" } {
+                    return
+                }
+                flatten_block_into(tree, tokens, t, false, mut out)
+            }
+        },
+        blood.SurfaceExprKind.Let { name, ty, value, body } => {
+            let vhi = tree.exprs[value.index()].span.hi
+            let name_lo = find_let_name_lo(tokens, expr.span.lo)
+            out.push(FlatStmt.LetName { lo: expr.span.lo, hi: vhi, name, name_lo, ty, value })
+            flatten_block_into(tree, tokens, body, false, mut out)
+        },
+        blood.SurfaceExprKind.LetPat { pat, ty, value, otherwise, body } => {
+            let is_assert = tree.notes.let_asserts.contains(raw_id)
+            let hi = if !is_assert {
+                match otherwise {
+                    Option.Some(ob) => tree.exprs[ob.index()].span.hi,
+                    Option.None => tree.exprs[value.index()].span.hi,
+                }
+            } else {
+                tree.exprs[value.index()].span.hi
+            }
+            out.push(FlatStmt.LetPat { lo: expr.span.lo, hi, is_assert, pat, ty, value, otherwise })
+            flatten_block_into(tree, tokens, body, false, mut out)
+        },
+        blood.SurfaceExprKind.Defer { action, body } => {
+            let ahi = tree.exprs[action.index()].span.hi
+            out.push(FlatStmt.Defer { lo: expr.span.lo, hi: ahi, on_fail: false, action })
+            flatten_block_into(tree, tokens, body, false, mut out)
+        },
+        blood.SurfaceExprKind.Errdefer { action, body } => {
+            let ahi = tree.exprs[action.index()].span.hi
+            out.push(FlatStmt.Defer { lo: expr.span.lo, hi: ahi, on_fail: true, action })
+            flatten_block_into(tree, tokens, body, false, mut out)
+        },
+        _ => {
+            out.push(FlatStmt.Expr { id: expr_id })
+        },
+    }
+}
+
+priv fn find_let_name_lo(tokens: Vec<blood.LexToken>, let_lo: u32) -> u32 {
+    let lo: u64 = 0u64
+    let hi: u64 = tokens.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        if tokens[mid].span.lo < let_lo { lo = mid + 1u64 } else { hi = mid }
+    }
+    if lo + 1u64 < tokens.len() { tokens[lo + 1u64].span.lo } else { let_lo }
+}
+
+priv fn stmt_span(tree: blood.Surface, st: FlatStmt) -> (u32, u32) {
+    match st {
+        FlatStmt.LetName { lo, hi, .. } => (lo, hi),
+        FlatStmt.LetPat { lo, hi, .. } => (lo, hi),
+        FlatStmt.Defer { lo, hi, .. } => (lo, hi),
+        FlatStmt.Expr { id } => {
+            let sp = tree.exprs[id.index()].span
+            (sp.lo, sp.hi)
+        },
+    }
+}
+
+/// If a statement ended with an explicit `;` before `limit`, include it in a `dprint-ignore` slice.
+priv fn stmt_ignore_end(ctx: FmtCtx, shi: u32, limit: u32) -> u32 {
+    let i = ctx.token_index_at_or_after(shi)
+    if i < ctx.tokens.len() && ctx.tokens[i].span.lo < limit && !ctx.tokens[i].newline {
+        if ctx.tokens[i].kind is blood.Tok.Punct { p: blood.Punct.Semi } {
+            return ctx.tokens[i].span.hi
+        }
+    }
+    shi
+}
+
+/// Blood statement semicolon disambiguation rules matching `compiler/syntax/parse/control.blood`.
+priv fn stmt_needs_disambiguating_semi(
+    ctx: FmtCtx,
+    prev: FlatStmt,
+    next: FlatStmt,
+    next_is_tail: bool,
+) -> bool {
+    let prev_val: Option<blood.SurfaceExprId> = match prev {
+        FlatStmt.LetName { value, .. } => Option.Some(value),
+        FlatStmt.LetPat { is_assert, value, otherwise, .. } => {
+            if !is_assert && otherwise is Option.Some { Option.None } else { Option.Some(value) }
+        },
+        FlatStmt.Defer { action, .. } => Option.Some(action),
+        FlatStmt.Expr { id } => Option.Some(id),
+    }
+    let Option.Some(p_id) = prev_val else { return false }
+    let prev_is_defer = prev is FlatStmt.Defer
+    let prev_is_postfix_catch = expr_is_postfix_catch_tail(ctx.tree, p_id)
+
+    let next_expr: Option<blood.SurfaceExprId> = match next {
+        FlatStmt.Expr { id } => Option.Some(id),
+        _ => Option.None,
+    }
+    let Option.Some(n_id) = next_expr else { return false }
+
+    // check what token `next` will emit first
+    let next_starts_brace = expr_starts_with_lbrace(ctx.tree, n_id)
+    let next_starts_question = expr_starts_with_question(ctx.tree, n_id)
+    let next_starts_or_pipe = expr_starts_with_zero_arg_pipe_closure(ctx.tree, n_id)
+    let next_starts_minus = expr_starts_with_minus(ctx.tree, n_id)
+    let next_starts_lower_dot = expr_starts_with_lower_dot(ctx.tree, ctx.src, n_id)
+
+    if next_starts_question || next_starts_or_pipe || next_starts_lower_dot {
+        return true
+    }
+
+    // `{` on next line attaches to an `is` pattern (`assert opt is .None; { ... }`) or block-taking head
+    if next_starts_brace && expr_ends_in_is_or_pat(ctx.tree, p_id) {
+        return true
+    }
+
+    // non-tail tight `-` after a non-defer statement (or any non-tail `-` after postfix `catch`)
+    if !next_is_tail && next_starts_minus && !prev_is_defer {
+        if prev_is_postfix_catch { return true }
+        return true
+    }
+
+    false
+}
+
+priv fn expr_ends_in_is_or_pat(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
+    loop (at: blood.SurfaceExprId = id) {
+        let raw = at.index().to_u32()
+        if tree.notes.expr_parens.lookup(raw) is Option.Some { break false }
+        match tree.exprs[at.index()].kind {
+            blood.SurfaceExprKind.Is { .. } => break true,
+            blood.SurfaceExprKind.Assert { cond } => continue(cond),
+            blood.SurfaceExprKind.Fail { value } => continue(value),
+            blood.SurfaceExprKind.Binary { rhs, .. } => continue(rhs),
+            blood.SurfaceExprKind.Default { fallback, .. } => continue(fallback),
+            blood.SurfaceExprKind.Assign { value, .. } => continue(value),
+            blood.SurfaceExprKind.Unary { operand, .. } => continue(operand),
+            blood.SurfaceExprKind.Return { value: Option.Some(v) } => continue(v),
+            blood.SurfaceExprKind.Break { value: Option.Some(v) } => continue(v),
+            _ => break false,
+        }
+    }
+}
+
+priv fn expr_is_postfix_catch_tail(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
+    loop (at: blood.SurfaceExprId = id) {
+        let raw = at.index().to_u32()
+        if tree.notes.expr_parens.lookup(raw) is Option.Some { break false }
+        if tree.notes.postfix_catches.lookup(raw) is Option.Some { break true }
+        if tree.notes.compound_assigns.lookup(raw) is Option.Some(ca) { continue(ca.rhs) }
+        if tree.notes.range_exprs.lookup(raw) is Option.Some(rg) { continue(rg.rhs) }
+        match tree.exprs[at.index()].kind {
+            blood.SurfaceExprKind.Default { fallback, .. } => continue(fallback),
+            blood.SurfaceExprKind.Assign { value, .. } => continue(value),
+            blood.SurfaceExprKind.Binary { rhs, .. } => continue(rhs),
+            _ => break false,
+        }
+    }
+}
+
+priv fn expr_starts_with_lbrace(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
+    loop (at: blood.SurfaceExprId = id) {
+        let raw = at.index().to_u32()
+        if tree.notes.expr_parens.lookup(raw) is Option.Some { break false }
+        if tree.notes.compound_assigns.lookup(raw) is Option.Some(ca) { continue(ca.place) }
+        if tree.notes.range_exprs.lookup(raw) is Option.Some(rg) { continue(rg.lhs) }
+        if tree.notes.postfix_catches.lookup(raw) is Option.Some(pc) { continue(pc.base) }
+        match tree.exprs[at.index()].kind {
+            blood.SurfaceExprKind.Block { .. } => break true,
+            blood.SurfaceExprKind.Closure { .. } => {
+                match tree.notes.closure_styles.lookup(raw) {
+                    Option.Some(blood.ClosureStyle.Pipe) => break false,
+                    Option.Some { .. } => break true,
+                    Option.None => break false,
+                }
+            },
+            blood.SurfaceExprKind.Field { base, .. }
+            | blood.SurfaceExprKind.Call { callee: base, .. }
+            | blood.SurfaceExprKind.DotCall { recv: base, .. }
+            | blood.SurfaceExprKind.Index { base, .. }
+            | blood.SurfaceExprKind.ByteSlice { base, .. }
+            | blood.SurfaceExprKind.Propagate { operand: base }
+            | blood.SurfaceExprKind.Binary { lhs: base, .. }
+            | blood.SurfaceExprKind.Default { operand: base, .. }
+            | blood.SurfaceExprKind.Is { value: base, .. }
+            | blood.SurfaceExprKind.Assign { place: base, .. } => continue(base),
+            _ => break false,
+        }
+    }
+}
+
+priv fn expr_starts_with_question(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
+    loop (at: blood.SurfaceExprId = id) {
+        let raw = at.index().to_u32()
+        if tree.notes.expr_parens.lookup(raw) is Option.Some { break false }
+        if tree.notes.numbered_holes.lookup(raw) is Option.Some { break true }
+        if tree.notes.range_exprs.lookup(raw) is Option.Some(rg) { continue(rg.lhs) }
+        if tree.notes.postfix_catches.lookup(raw) is Option.Some(pc) { continue(pc.base) }
+        match tree.exprs[at.index()].kind {
+            blood.SurfaceExprKind.Field { base, .. }
+            | blood.SurfaceExprKind.Call { callee: base, .. }
+            | blood.SurfaceExprKind.DotCall { recv: base, .. }
+            | blood.SurfaceExprKind.Index { base, .. }
+            | blood.SurfaceExprKind.ByteSlice { base, .. }
+            | blood.SurfaceExprKind.Propagate { operand: base }
+            | blood.SurfaceExprKind.Binary { lhs: base, .. }
+            | blood.SurfaceExprKind.Default { operand: base, .. }
+            | blood.SurfaceExprKind.Is { value: base, .. } => continue(base),
+            _ => break false,
+        }
+    }
+}
+
+priv fn expr_starts_with_zero_arg_pipe_closure(
+    tree: blood.Surface,
+    id: blood.SurfaceExprId,
+) -> bool {
+    let raw = id.index().to_u32()
+    if tree.notes.expr_parens.lookup(raw) is Option.Some { return false }
+    if tree.exprs[id.index()].kind is blood.SurfaceExprKind.Closure { params, .. } {
+        if params.len() == 0u64 {
+            return match tree.notes.closure_styles.lookup(raw) {
+                Option.Some(blood.ClosureStyle.Pipe) => true,
+                _ => false,
+            }
+        }
+    }
+    false
+}
+
+priv fn expr_starts_with_minus(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
+    loop (at: blood.SurfaceExprId = id) {
+        let raw = at.index().to_u32()
+        if tree.notes.expr_parens.lookup(raw) is Option.Some { break false }
+        if tree.notes.range_exprs.lookup(raw) is Option.Some(rg) { continue(rg.lhs) }
+        if tree.notes.postfix_catches.lookup(raw) is Option.Some(pc) { continue(pc.base) }
+        match tree.exprs[at.index()].kind {
+            blood.SurfaceExprKind.Unary { op: std.meta.UnOp.Neg, .. } => break true,
+            blood.SurfaceExprKind.Lit { spelling } => break spelling.len > 0u64
+                && spelling.byte(0u64) == '-',
+            blood.SurfaceExprKind.Binary { lhs, .. }
+            | blood.SurfaceExprKind.Default { operand: lhs, .. }
+            | blood.SurfaceExprKind.Is { value: lhs, .. } => continue(lhs),
+            _ => break false,
+        }
+    }
+}
+
+priv fn expr_starts_with_lower_dot(tree: blood.Surface, src: str, id: blood.SurfaceExprId) -> bool {
+    loop (at: blood.SurfaceExprId = id) {
+        let raw = at.index().to_u32()
+        if tree.notes.expr_parens.lookup(raw) is Option.Some { break false }
+        match tree.exprs[at.index()].kind {
+            blood.SurfaceExprKind.ImplicitVariant { name } => {
+                if name.len == 0u64 { break false }
+                let b = name.byte(0u64)
+                let sp = tree.exprs[at.index()].span
+                let is_rhash = sp.lo + 3u32 <= src.len.to_u32()
+                    && src.byte(sp.lo.to_u64() + 1u64) == 'r'
+                    && src.byte(sp.lo.to_u64() + 2u64) == '#'
+                break is_rhash || !(b >= 'A' && b <= 'Z')
+            },
+            blood.SurfaceExprKind.Call { callee, .. }
+            | blood.SurfaceExprKind.DotCall { recv: callee, .. }
+            | blood.SurfaceExprKind.Field { base: callee, .. }
+            | blood.SurfaceExprKind.Construct { head: callee, .. }
+            | blood.SurfaceExprKind.Binary { lhs: callee, .. }
+            | blood.SurfaceExprKind.Default { operand: callee, .. }
+            | blood.SurfaceExprKind.Is { value: callee, .. } => continue(callee),
+            _ => break false,
+        }
+    }
+}

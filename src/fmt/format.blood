@@ -1,0 +1,167 @@
+/// Top-level Blood source formatting entry points: full-file and range formatting.
+namespace dprint.blood.fmt
+
+/// Format a Blood source file according to `config`.
+/// Returns `Ok(Option.None)` when the output is byte-identical to `src`,
+/// `Ok(Option.Some(formatted))` when changed, or `Err(message)` on a parse error.
+pub fn format_text(src: str, config: FormatConfig) -> Result<Option<str>, str> {
+    let raw = strip_utf8_bom(src)
+    let had_bom = raw.len != src.len
+
+    let parsed: blood.ParsedFile = match parse_checked(raw) {
+        Result.Ok(p) => move p,
+        Result.Err(msg) => return Result<Option<str>, str>.Err(msg),
+    }
+
+    let first_tok_lo: u32 = if parsed.tokens.len() > 0u64 { parsed.tokens[0u64].span.lo } else {
+        raw.len.to_u32()
+    }
+    if has_file_ignore_comment(
+        raw,
+        parsed.comments,
+        first_tok_lo,
+        config.ignore_file_comment_text,
+    ) {
+        return Result<Option<str>, str>.Ok(Option.None)
+    }
+
+    let is_crlf = resolve_is_crlf(raw, config.new_line_kind)
+    let opts = dprint.blood.doc.PrintOptions {
+        line_width: config.line_width,
+        indent_width: config.indent_width,
+        use_tabs: config.use_tabs,
+        crlf: is_crlf,
+    }
+
+    let ctx = FmtCtx.new(raw, move parsed, config)
+    let root = fmt_file(mut ctx)
+    let formatted = dprint.blood.doc.print_doc(ctx.arena, root, opts)
+
+    if !had_bom && formatted == raw {
+        Result<Option<str>, str>.Ok(Option.None)
+    } else {
+        Result<Option<str>, str>.Ok(Option.Some(formatted))
+    }
+}
+
+/// Format only the top-level items overlapping byte range `[range_start, range_end)`.
+/// Leaves all untouched regions of `src` byte-for-byte intact.
+pub fn format_range(src: str, range_start: u32, range_end: u32, config: FormatConfig) -> Result<
+    Option<str>,
+    str,
+> {
+    if range_start == 0u32 && range_end.to_u64() >= src.len {
+        return format_text(src, config)
+    }
+
+    let parsed: blood.ParsedFile = match parse_checked(src) {
+        Result.Ok(p) => move p,
+        Result.Err(msg) => return Result<Option<str>, str>.Err(msg),
+    }
+
+    let first_tok_lo: u32 = if parsed.tokens.len() > 0u64 { parsed.tokens[0u64].span.lo } else {
+        src.len.to_u32()
+    }
+    if has_file_ignore_comment(
+        src,
+        parsed.comments,
+        first_tok_lo,
+        config.ignore_file_comment_text,
+    ) {
+        return Result<Option<str>, str>.Ok(Option.None)
+    }
+
+    // standalone manifest/data files have a single root expression
+    if parsed.data_root is Option.Some {
+        return format_text(src, config)
+    }
+
+    let overlapping: Vec<u64> = Vec.new<u64>()
+    for i in 0..parsed.tree.items.len() {
+        let sp = parsed.tree.items[i].span
+        if sp.lo < range_end && sp.hi > range_start {
+            overlapping.push(i)
+        }
+    }
+    if overlapping.len() == 0u64 {
+        return Result<Option<str>, str>.Ok(Option.None)
+    }
+
+    let is_crlf = resolve_is_crlf(src, config.new_line_kind)
+    let opts = dprint.blood.doc.PrintOptions {
+        line_width: config.line_width,
+        indent_width: config.indent_width,
+        use_tabs: config.use_tabs,
+        crlf: is_crlf,
+    }
+
+    let out: str = std.text.with_capacity(src.len)
+    let cursor: u64 = 0u64
+    let ctx = FmtCtx.new(src, move parsed, config)
+
+    for idx in overlapping {
+        let item = ctx.tree.items[idx].clone()
+        let sp = item.span
+        let lo = sp.lo.to_u64()
+        let hi = sp.hi.to_u64()
+        if lo > cursor {
+            out.push(src[cursor..lo])
+        }
+        // advance trivia cursor to this item's start so inner comments attach cleanly
+        ctx.trivia.skip_before(sp.lo)
+        let idoc = fmt_item(mut ctx, item, false)
+        let rendered = dprint.blood.doc.print_doc(ctx.arena, idoc, opts)
+        out.push(rendered)
+        cursor = hi
+    }
+
+    if cursor < src.len {
+        out.push(src[cursor..src.len])
+    }
+
+    if out == src {
+        Result<Option<str>, str>.Ok(Option.None)
+    } else {
+        Result<Option<str>, str>.Ok(Option.Some(out))
+    }
+}
+
+priv fn parse_checked(src: str) -> Result<blood.ParsedFile, str> {
+    try {
+        Result<blood.ParsedFile, str>.Ok(blood.parse_for_format(src)?)
+    } catch {
+        blood.Rejected { diags } => {
+            Result<blood.ParsedFile, str>.Err(format_parse_error(src, diags))
+        },
+    }
+}
+
+priv fn format_parse_error(src: str, diags: Vec<blood.Diag>) -> str {
+    if diags.len() == 0u64 { return "Parse error" }
+    let d = diags[0u64].clone()
+    let msg: str = "syntax error"
+    for arg in d.args {
+        if arg is blood.DiagArg.Word { text } {
+            msg = text.clone()
+            break
+        }
+    }
+    match d.site {
+        blood.Site.Text { lo, .. } => {
+            let lines = LineIndex.build(src)
+            let line = lines.line_of(lo)
+            let col = lo - lines.line_start(line)
+            "Line ${line + 1u32}, column ${col + 1u32}: ${msg}"
+        },
+        blood.Site.Whole => msg,
+    }
+}
+
+priv fn strip_utf8_bom(src: str) -> str {
+    if src.len >= 3u64 && src.byte(0u64) == 0xEFu8 && src.byte(1u64) == 0xBBu8
+        && src.byte(2u64) == 0xBFu8 {
+        src[3u64..src.len].clone()
+    } else {
+        src.clone()
+    }
+}

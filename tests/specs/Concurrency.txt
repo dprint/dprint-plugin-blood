@@ -1,0 +1,49 @@
+== structured concurrency: scope, fork, all, race, race_ok, with_timeout ==
+pub fn concurrent(d: Duration) -> i64 fails { Timeout } {
+    scope {
+        let h = fork { compute() }
+        let _ = h
+    }
+    scope(max_concurrency = 4) {
+        let (a, b) = all {
+            fetch_a(),
+            fetch_b()
+        }
+        let first = race {
+            primary(),
+            secondary()
+        }
+        let ok = race_ok {
+            try_one(),
+            try_two()
+        }
+        with_timeout(d) {
+            a + b + first + ok
+        }
+    }
+}
+
+[expect]
+pub fn concurrent(d: Duration) -> i64 fails { Timeout } {
+    scope {
+        let h = fork { compute() }
+        let _ = h
+    }
+    scope(max_concurrency = 4) {
+        let (a, b) = all {
+            fetch_a(),
+            fetch_b(),
+        }
+        let first = race {
+            primary(),
+            secondary(),
+        }
+        let ok = race_ok {
+            try_one(),
+            try_two(),
+        }
+        with_timeout(d) {
+            a + b + first + ok
+        }
+    }
+}

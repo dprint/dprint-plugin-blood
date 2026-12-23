@@ -1,0 +1,129 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://plugins.dprint.dev/dprint/dprint-plugin-blood/0.0.0/schema.json",
+  "type": "object",
+  "x-plugin": {
+    "displayName": "dprint-plugin-blood",
+    "description": "Blood code formatter plugin.",
+    "keywords": [
+      "blood",
+      "formatter",
+      "dprint"
+    ],
+    "configKey": "blood",
+    "fileExtensions": [
+      "blood"
+    ],
+    "configExcludes": []
+  },
+  "x-playground": {
+    "input": [
+      "namespace   hello;",
+      "",
+      "pub struct Point { pub x: i64, pub y: i64 }",
+      "",
+      "pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {",
+      "  let p = Point { x: 1, y: 2 }",
+      "  let msg = \"(${p.x}, ${p.y})\\n\"",
+      "  std.sys.Stdio.write_out(msg)?",
+      "}"
+    ]
+  },
+  "x-sections": [{
+    "title": "General",
+    "description": "The width, indentation, and newlines of the file.",
+    "properties": [
+      "lineWidth",
+      "useTabs",
+      "indentWidth",
+      "newLineKind"
+    ]
+  }, {
+    "title": "Punctuation",
+    "description": "Whether to use trailing commas in comma-separated lists.",
+    "properties": [
+      "trailingCommas"
+    ]
+  }, {
+    "title": "Comments",
+    "description": "Comments that keep nodes or files from being formatted.",
+    "properties": [
+      "ignoreNodeCommentText",
+      "ignoreFileCommentText"
+    ]
+  }],
+  "properties": {
+    "lineWidth": {
+      "description": "The width of a line the formatter will try to stay under. Note that this limit will be exceeded in some cases.",
+      "default": 100,
+      "type": "integer"
+    },
+    "useTabs": {
+      "description": "Whether to indent with tabs instead of spaces.",
+      "default": false,
+      "type": "boolean",
+      "x-example": {
+        "input": [
+          "pub fn add(a: i64, b: i64) -> i64 {",
+          "    a + b",
+          "}"
+        ]
+      }
+    },
+    "indentWidth": {
+      "description": "The number of spaces for an indent. With tabs, this is the width of a tab when deciding where to wrap lines.",
+      "default": 4,
+      "type": "integer"
+    },
+    "newLineKind": {
+      "description": "The kind of newline to use.",
+      "type": "string",
+      "default": "auto",
+      "oneOf": [{
+        "const": "auto",
+        "description": "For each file, uses the newline kind found at the end of the last line."
+      }, {
+        "const": "crlf",
+        "description": "Uses carriage return, line feed."
+      }, {
+        "const": "lf",
+        "description": "Uses line feed."
+      }]
+    },
+    "trailingCommas": {
+      "description": "Whether to use trailing commas in comma-separated lists.",
+      "type": "string",
+      "default": "onlyMultiLine",
+      "oneOf": [{
+        "const": "never",
+        "description": "Trailing commas should not be used."
+      }, {
+        "const": "always",
+        "description": "Trailing commas should always be used."
+      }, {
+        "const": "onlyMultiLine",
+        "description": "Trailing commas should only be used in multi-line lists."
+      }],
+      "x-example": {
+        "input": [
+          "pub struct Point { x: i64, y: i64 }",
+          "",
+          "pub struct Rect {",
+          "    x: i64,",
+          "    y: i64",
+          "}"
+        ]
+      }
+    },
+    "ignoreNodeCommentText": {
+      "description": "The text to use for an ignore comment (ex. `// dprint-ignore`).",
+      "default": "dprint-ignore",
+      "type": "string"
+    },
+    "ignoreFileCommentText": {
+      "description": "The text to use for a file ignore comment (ex. `// dprint-ignore-file`).",
+      "default": "dprint-ignore-file",
+      "type": "string"
+    }
+  }
+}

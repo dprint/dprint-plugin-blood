@@ -1,0 +1,20 @@
+~~ ignoreNodeCommentText: blood-ignore, ignoreFileCommentText: blood-ignore-file ~~
+== custom node ignore comment ==
+// blood-ignore
+pub fn   keep_as_is( a:i64 )->i64{a+1}
+
+pub fn   format_me( a:i64 )->i64{a+1}
+
+[expect]
+// blood-ignore
+pub fn   keep_as_is( a:i64 )->i64{a+1}
+
+pub fn format_me(a: i64) -> i64 { a + 1 }
+
+== custom file ignore comment ==
+// blood-ignore-file
+pub fn   skip_all( a:i64 )->i64{a+1}
+
+[expect]
+// blood-ignore-file
+pub fn   skip_all( a:i64 )->i64{a+1}

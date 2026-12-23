@@ -1,0 +1,32 @@
+~~ trailingCommas: never ~~
+== omits trailing commas except required 1-tuples ==
+pub struct Point {
+    pub x: i64,
+    pub y: i64,
+}
+
+pub fn tuples(a: (i64,)) -> (i64, i64) {
+    let list = [
+        1,
+        2,
+    ]
+    let (x,) = a
+    let _ = list
+    (x, 2)
+}
+
+[expect]
+pub struct Point {
+    pub x: i64,
+    pub y: i64
+}
+
+pub fn tuples(a: (i64,)) -> (i64, i64) {
+    let list = [
+        1,
+        2
+    ]
+    let (x,) = a
+    let _ = list
+    (x, 2)
+}

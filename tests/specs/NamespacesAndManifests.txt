@@ -1,0 +1,61 @@
+== namespace and shebang ==
+#!/usr/bin/env blood
+namespace   app . core ;
+
+pub fn main() {
+    ()
+}
+
+[expect]
+#!/usr/bin/env blood
+namespace app.core
+
+pub fn main() {
+    ()
+}
+
+== multiple namespaces in one file ==
+namespace   alpha;
+
+pub const A: u64 = 1;
+
+namespace   beta.gamma;
+
+pub const B: u64 = 2;
+
+[expect]
+namespace alpha
+
+pub const A: u64 = 1
+
+namespace beta.gamma
+
+pub const B: u64 = 2
+
+== package manifest data expression ==
+Package {
+  name:   "demo",
+  version: "0.1.0",
+  deps: [
+    Dep { name: "http", path: "../pkg/http" }
+  ]
+}
+
+[expect]
+Package {
+    name: "demo",
+    version: "0.1.0",
+    deps: [
+        Dep { name: "http", path: "../pkg/http" },
+    ],
+}
+
+== workspace manifest data expression ==
+Workspace {
+    members: [ "pkg/a",   "pkg/b" ],
+}
+
+[expect]
+Workspace {
+    members: ["pkg/a", "pkg/b"],
+}

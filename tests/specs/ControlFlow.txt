@@ -1,0 +1,155 @@
+== if, else if, else, and if-is ==
+pub fn classify(x: Option<i64>) -> i64 {
+    if x is .Some(v) && v > 0 {
+        v
+    } else if x is .Some(v) {
+        -v
+    } else {
+        0
+    }
+}
+
+pub fn short_if(cond: bool) -> i64 {
+    if cond { 1 } else { 2 }
+}
+
+[expect]
+pub fn classify(x: Option<i64>) -> i64 {
+    if x is .Some(v) && v > 0 {
+        v
+    } else if x is .Some(v) {
+        -v
+    } else {
+        0
+    }
+}
+
+pub fn short_if(cond: bool) -> i64 {
+    if cond { 1 } else { 2 }
+}
+
+== match with guards, or-patterns, and single-line match ==
+pub fn match_forms(x: Option<i64>) -> i64 {
+    let quick = match x { .Some(v) => v, .None => 0 }
+    match x {
+        .Some(n) if n > 10 => n * 2
+        .Some(0 | 1) => 1
+        .Some(n) => {
+            let y = n + 1
+            y
+        }
+        .None => quick
+    }
+}
+
+[expect]
+pub fn match_forms(x: Option<i64>) -> i64 {
+    let quick = match x { .Some(v) => v, .None => 0 }
+    match x {
+        .Some(n) if n > 10 => n * 2,
+        .Some(0 | 1) => 1,
+        .Some(n) => {
+            let y = n + 1
+            y
+        },
+        .None => quick,
+    }
+}
+
+== for, while, loop with state, continue, break, return ==
+pub fn loops(xs: Vec<i64>) -> i64 {
+    for x in xs {
+        if x == 0 { break }
+    }
+    for x in mut xs {
+        x += 1
+    }
+    for x in move xs {
+        if x > 10 { break x }
+    } else {
+        0
+    }
+    for i: u64 in 0..=10 {
+        if i == 5 { continue }
+    }
+    while false {
+        return 0
+    }
+    loop (i: u64 = 0, acc: i64 = 0) {
+        if i == 10 { break acc }
+        continue(i + 1, acc + 1)
+    }
+}
+
+[expect]
+pub fn loops(xs: Vec<i64>) -> i64 {
+    for x in xs {
+        if x == 0 { break }
+    }
+    for x in mut xs {
+        x += 1
+    }
+    for x in move xs {
+        if x > 10 { break x }
+    } else {
+        0
+    }
+    for i: u64 in 0..=10 {
+        if i == 5 { continue }
+    }
+    while false {
+        return 0
+    }
+    loop (i: u64 = 0, acc: i64 = 0) {
+        if i == 10 { break acc }
+        continue(i + 1, acc + 1)
+    }
+}
+
+== let, let-else, let-assert, defer, errdefer ==
+pub fn bindings(opt: Option<i64>) -> i64 {
+    let h = open()
+    defer close(h)
+    errdefer rollback(h)
+    let .Some(x) = opt else { return 0 }
+    let assert .Some(y): Option<i64> = opt
+    x + y
+}
+
+[expect]
+pub fn bindings(opt: Option<i64>) -> i64 {
+    let h = open()
+    defer close(h)
+    errdefer rollback(h)
+    let .Some(x) = opt else { return 0 }
+    let assert .Some(y): Option<i64> = opt
+    x + y
+}
+
+== semicolon disambiguation before continuation statements ==
+pub fn disambiguate(opt: Option<i64>, x: i64) -> i64 {
+    assert opt is .None;
+    {
+        let inner = 1
+        let _ = inner
+    }
+    let a = 1;
+    -x;
+    let _ = a;
+    || 2;
+    0
+}
+
+[expect]
+pub fn disambiguate(opt: Option<i64>, x: i64) -> i64 {
+    assert opt is .None;
+    {
+        let inner = 1
+        let _ = inner
+    }
+    let a = 1;
+    -x
+    let _ = a;
+    || 2
+    0
+}

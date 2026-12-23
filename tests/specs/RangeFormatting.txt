@@ -1,0 +1,25 @@
+== formats only the selected top-level function ==
+pub fn   first( a:i64 )->i64{
+  a+1
+}
+
+[|pub fn   second( a:i64 )->i64{
+  a+2
+}|]
+
+pub fn   third( a:i64 )->i64{
+  a+3
+}
+
+[expect]
+pub fn   first( a:i64 )->i64{
+  a+1
+}
+
+[|pub fn second(a: i64) -> i64 {
+    a + 2
+}|]
+
+pub fn   third( a:i64 )->i64{
+  a+3
+}

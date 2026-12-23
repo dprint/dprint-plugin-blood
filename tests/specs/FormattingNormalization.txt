@@ -1,0 +1,119 @@
+== normalizes spacing, indentation, blank lines, and interpolation holes ==
+namespace   demo . app ;
+
+
+
+pub   fn   compute(  a:i64,   mut  b:Vec< Option< u64 > >  )->i64   fails  {  Err  }   {
+  let   x:i64=a+1*2
+    let   s="sum=${  x +  a  } ok"
+
+
+    if   x>0{
+      let   _ = b.push( .Some( 1 ) )
+        x
+    }else{
+      -x
+    }
+}
+
+[expect]
+namespace demo.app
+
+pub fn compute(a: i64, mut b: Vec<Option<u64>>) -> i64 fails { Err } {
+    let x: i64 = a + 1 * 2
+    let s = "sum=${x + a} ok"
+
+    if x > 0 {
+        let _ = b.push(.Some(1))
+        x
+    } else {
+        -x
+    }
+}
+
+== wraps single-line block when it exceeds lineWidth ==
+pub fn wrap_block(very_long_condition_variable_name: bool) -> i64 {
+    if very_long_condition_variable_name { compute_some_very_long_function_call_expression(1, 2, 3, 4) } else { 0 }
+}
+
+[expect]
+pub fn wrap_block(very_long_condition_variable_name: bool) -> i64 {
+    if very_long_condition_variable_name {
+        compute_some_very_long_function_call_expression(1, 2, 3, 4)
+    } else { 0 }
+}
+
+== preserves method chain breaks on lowercase members and keeps uppercase paths attached ==
+pub fn chains(xs: Vec<i64>) -> Option<i64> {
+    let res = xs
+        .filter { x => x > 0 }
+        .map { x => x * 2 }
+        .first()
+    let _ = res
+    std.option.Option.Some(1)
+}
+
+[expect]
+pub fn chains(xs: Vec<i64>) -> Option<i64> {
+    let res = xs
+        .filter { x => x > 0 }
+        .map { x => x * 2 }
+        .first()
+    let _ = res
+    std.option.Option.Some(1)
+}
+
+== preserves comments inside multi-line binary expressions and parens ==
+pub fn commented_expr(a: bool, b: bool, c: bool) -> bool {
+    let x = (
+        // first check
+        a
+            // combine with b
+            && b
+            || c
+    )
+    x
+}
+
+[expect]
+pub fn commented_expr(a: bool, b: bool, c: bool) -> bool {
+    let x = (
+        // first check
+        a
+            // combine with b
+            && b
+            || c
+    )
+    x
+}
+
+== collapses multiple blank lines between items and statements ==
+pub const A: u64 = 1
+
+
+
+pub const B: u64 = 2
+
+pub fn f() -> u64 {
+    let a = A
+
+
+
+    let b = B
+
+
+    a + b
+}
+
+[expect]
+pub const A: u64 = 1
+
+pub const B: u64 = 2
+
+pub fn f() -> u64 {
+    let a = A
+
+    let b = B
+
+    a + b
+}

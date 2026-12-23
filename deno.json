@@ -1,0 +1,12 @@
+{
+  "imports": {
+    "automation": "jsr:@dprint/automation@0.15.0"
+  },
+  "tasks": {
+    "sync-parser": "deno run -A scripts/sync_parser.ts",
+    "check-parser": "deno run -A scripts/sync_parser.ts --check",
+    "build": "blood build dprint_plugin_blood --cdylib --target wasm32-unknown-unknown --opt z -o target/dprint_plugin_blood.wasm",
+    "test": "deno test -A tests/specs_test.ts",
+    "test-corpus": "deno run -A tests/corpus_test.ts"
+  }
+}

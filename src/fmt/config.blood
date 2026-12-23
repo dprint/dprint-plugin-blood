@@ -1,0 +1,319 @@
+/// Formatter configuration, resolution from dprint JSON payloads, and JSON encoding.
+namespace dprint.blood.fmt
+
+@derive(Eq, Copy)
+pub enum NewLineKind {
+    Auto,
+    LineFeed,
+    CarriageReturnLineFeed,
+}
+
+@derive(Eq, Copy)
+pub enum TrailingCommas {
+    Never,
+    Always,
+    OnlyMultiLine,
+}
+
+pub struct FormatConfig {
+    pub line_width: u32 = 100u32,
+    pub use_tabs: bool = false,
+    pub indent_width: u8 = 4u8,
+    pub new_line_kind: NewLineKind = NewLineKind.Auto,
+    pub trailing_commas: TrailingCommas = TrailingCommas.OnlyMultiLine,
+    pub ignore_node_comment_text: str = "dprint-ignore",
+    pub ignore_file_comment_text: str = "dprint-ignore-file",
+}
+
+pub struct ConfigDiagnostic {
+    pub property_name: str,
+    pub message: str,
+}
+
+pub struct ResolvedConfig {
+    pub config: FormatConfig,
+    pub diagnostics: Vec<ConfigDiagnostic>,
+}
+
+pub fn default_config() -> FormatConfig {
+    FormatConfig {}
+}
+
+/// Resolve newline kind (`true` for CRLF, `false` for LF) matching dprint-core's `Auto` scan.
+pub fn resolve_is_crlf(src: str, kind: NewLineKind) -> bool {
+    match kind {
+        NewLineKind.LineFeed => false,
+        NewLineKind.CarriageReturnLineFeed => true,
+        NewLineKind.Auto => {
+            let bytes: [u8] = src
+            let i = bytes.len
+            let found_lf = false
+            while i > 0u64 {
+                i = i - 1u64
+                let b = bytes[i]
+                if found_lf {
+                    return b == '\r'
+                }
+                if b == '\n' {
+                    found_lf = true
+                }
+            }
+            false
+        },
+    }
+}
+
+/// Resolve a dprint `RawFormatConfig` (`{"plugin": {...}, "global": {...}}`) plus optional
+/// per-request `override_obj` JSON object into a `FormatConfig` and diagnostics list.
+pub fn resolve_config_values(
+    plugin_obj: std.json.Value,
+    global_obj: std.json.Value,
+    override_obj: Option<std.json.Value>,
+) -> ResolvedConfig {
+    let diags: Vec<ConfigDiagnostic> = Vec.new<ConfigDiagnostic>()
+
+    // merge plugin_obj with override_obj (override keys win)
+    let merged_keys: Vec<str> = Vec.new<str>()
+    let merged_vals: Vec<std.json.Value> = Vec.new<std.json.Value>()
+    collect_object_entries(plugin_obj, mut merged_keys, mut merged_vals)
+    if override_obj is Option.Some(ov) {
+        collect_object_entries(ov, mut merged_keys, mut merged_vals)
+    }
+
+    // global fallbacks (dprint global config uses camelCase keys)
+    let g_line_width: Option<u32> = read_global_u32(global_obj, "lineWidth")
+    let g_use_tabs: Option<bool> = read_global_bool(global_obj, "useTabs")
+    let g_indent_width: Option<u8> = read_global_u8(global_obj, "indentWidth")
+    let g_new_line: Option<NewLineKind> = read_global_newline(global_obj, "newLineKind")
+
+    let cfg = FormatConfig {
+        line_width: g_line_width ?? 100u32,
+        use_tabs: g_use_tabs ?? false,
+        indent_width: g_indent_width ?? 4u8,
+        new_line_kind: g_new_line ?? NewLineKind.Auto,
+        trailing_commas: TrailingCommas.OnlyMultiLine,
+        ignore_node_comment_text: "dprint-ignore",
+        ignore_file_comment_text: "dprint-ignore-file",
+    }
+
+    for i in 0..merged_keys.len() {
+        let key = merged_keys[i]
+        let val = merged_vals[i]
+        if val is std.json.Value.Null { continue }
+        if key == "lineWidth" {
+            match parse_u32_value(val) {
+                Option.Some(v) => cfg.line_width = v,
+                Option.None => push_diag(mut diags, key, "Expected an unsigned integer."),
+            }
+        } else if key == "useTabs" {
+            match parse_bool_value(val) {
+                Option.Some(v) => cfg.use_tabs = v,
+                Option.None => push_diag(mut diags, key, "Expected a boolean."),
+            }
+        } else if key == "indentWidth" {
+            match parse_u8_value(val) {
+                Option.Some(v) => cfg.indent_width = v,
+                Option.None => push_diag(mut diags, key, "Expected an unsigned integer (0..=255)."),
+            }
+        } else if key == "newLineKind" {
+            match parse_newline_value(val) {
+                Option.Some(v) => cfg.new_line_kind = v,
+                Option.None => push_diag(
+                    mut diags,
+                    key,
+                    "Found invalid value for 'newLineKind'. Expected 'auto', 'lf', 'crlf', or 'system'.",
+                ),
+            }
+        } else if key == "trailingCommas" {
+            match parse_trailing_commas_value(val) {
+                Option.Some(v) => cfg.trailing_commas = v,
+                Option.None => push_diag(
+                    mut diags,
+                    key,
+                    "Found invalid value for 'trailingCommas'. Expected 'never', 'always', or 'onlyMultiLine'.",
+                ),
+            }
+        } else if key == "ignoreNodeCommentText" {
+            match val.as_str() {
+                Option.Some(s) => cfg.ignore_node_comment_text = s,
+                Option.None => push_diag(mut diags, key, "Expected a string."),
+            }
+        } else if key == "ignoreFileCommentText" {
+            match val.as_str() {
+                Option.Some(s) => cfg.ignore_file_comment_text = s,
+                Option.None => push_diag(mut diags, key, "Expected a string."),
+            }
+        } else {
+            push_diag(mut diags, key, "Unknown property in configuration: ${key}")
+        }
+    }
+
+    ResolvedConfig { config: move cfg, diagnostics: move diags }
+}
+
+/// Encode `FormatConfig` into dprint's camelCase JSON format.
+pub fn encode_config_json(cfg: FormatConfig) -> str {
+    let w = std.json.Writer.with_capacity(256u64)
+    w.begin_object()
+    w.field_u64("lineWidth", cfg.line_width.to_u64())
+    w.field_bool("useTabs", cfg.use_tabs)
+    w.field_u64("indentWidth", cfg.indent_width.to_u64())
+    w.key("newLineKind")
+    w.str(newline_kind_str(cfg.new_line_kind))
+    w.key("trailingCommas")
+    w.str(trailing_commas_str(cfg.trailing_commas))
+    w.key("ignoreNodeCommentText")
+    w.str(cfg.ignore_node_comment_text)
+    w.key("ignoreFileCommentText")
+    w.str(cfg.ignore_file_comment_text)
+    w.end_object()
+    w.finish()
+}
+
+/// Encode diagnostics as dprint's JSON array of `{ "propertyName": ..., "message": ... }`.
+pub fn encode_diagnostics_json(diags: Vec<ConfigDiagnostic>) -> str {
+    let w = std.json.Writer.with_capacity(128u64)
+    w.begin_array()
+    for d in diags {
+        w.begin_object()
+        w.key("propertyName")
+        w.str(d.property_name)
+        w.key("message")
+        w.str(d.message)
+        w.end_object()
+    }
+    w.end_array()
+    w.finish()
+}
+
+priv fn newline_kind_str(kind: NewLineKind) -> str {
+    match kind {
+        NewLineKind.Auto => "auto",
+        NewLineKind.LineFeed => "lf",
+        NewLineKind.CarriageReturnLineFeed => "crlf",
+    }
+}
+
+priv fn trailing_commas_str(tc: TrailingCommas) -> str {
+    match tc {
+        TrailingCommas.Never => "never",
+        TrailingCommas.Always => "always",
+        TrailingCommas.OnlyMultiLine => "onlyMultiLine",
+    }
+}
+
+priv fn push_diag(mut diags: Vec<ConfigDiagnostic>, prop: str, msg: str) {
+    diags.push(ConfigDiagnostic { property_name: prop.clone(), message: msg.clone() })
+}
+
+priv fn collect_object_entries(
+    obj: std.json.Value,
+    mut keys: Vec<str>,
+    mut vals: Vec<std.json.Value>,
+) {
+    let std.json.Value.Object { keys: ok, values: ov } = obj else { return }
+    let n = ok.len()
+    for i in 0..n {
+        let k = ok[i]
+        let v = ov[i]
+        // update existing key in place so overrides replace plugin defaults cleanly
+        let found = false
+        for j in 0..keys.len() {
+            if keys[j] == k {
+                vals[j] = v.clone()
+                found = true
+                break
+            }
+        }
+        if !found {
+            keys.push(k.clone())
+            vals.push(v.clone())
+        }
+    }
+}
+
+priv fn read_global_u32(obj: std.json.Value, key: str) -> Option<u32> {
+    match obj.get_view(key) {
+        Option.Some(v) => parse_u32_value(v),
+        Option.None => Option.None,
+    }
+}
+
+priv fn read_global_u8(obj: std.json.Value, key: str) -> Option<u8> {
+    match obj.get_view(key) {
+        Option.Some(v) => parse_u8_value(v),
+        Option.None => Option.None,
+    }
+}
+
+priv fn read_global_bool(obj: std.json.Value, key: str) -> Option<bool> {
+    match obj.get_view(key) {
+        Option.Some(v) => parse_bool_value(v),
+        Option.None => Option.None,
+    }
+}
+
+priv fn read_global_newline(obj: std.json.Value, key: str) -> Option<NewLineKind> {
+    match obj.get_view(key) {
+        Option.Some(v) => parse_newline_value(v),
+        Option.None => Option.None,
+    }
+}
+
+priv fn parse_u32_value(v: std.json.Value) -> Option<u32> {
+    match v {
+        std.json.Value.Number { .. } => match v.as_u64() {
+            Option.Some(n) if n <= std.u32.MAX.to_u64() => Option.Some(n.to_u32()),
+            _ => Option.None,
+        },
+        std.json.Value.Str { value } => parse_ascii_u32(value),
+        _ => Option.None,
+    }
+}
+
+priv fn parse_u8_value(v: std.json.Value) -> Option<u8> {
+    match parse_u32_value(v) {
+        Option.Some(n) if n <= 255u32 => Option.Some(n.to_u8()),
+        _ => Option.None,
+    }
+}
+
+priv fn parse_bool_value(v: std.json.Value) -> Option<bool> {
+    match v {
+        std.json.Value.Bool { value } => Option.Some(value),
+        std.json.Value.Str { value } => {
+            if value == "true" { Option.Some(true) } else if value == "false" {
+                Option.Some(false)
+            } else { Option.None }
+        },
+        _ => Option.None,
+    }
+}
+
+priv fn parse_newline_value(v: std.json.Value) -> Option<NewLineKind> {
+    let Option.Some(s) = v.as_str() else { return Option.None }
+    if s == "auto" { Option.Some(NewLineKind.Auto) } else if s == "lf" || s == "system" {
+        Option.Some(NewLineKind.LineFeed)
+    } else if s == "crlf" { Option.Some(NewLineKind.CarriageReturnLineFeed) } else { Option.None }
+}
+
+priv fn parse_trailing_commas_value(v: std.json.Value) -> Option<TrailingCommas> {
+    let Option.Some(s) = v.as_str() else { return Option.None }
+    if s == "never" { Option.Some(TrailingCommas.Never) } else if s == "always" {
+        Option.Some(TrailingCommas.Always)
+    } else if s == "onlyMultiLine" { Option.Some(TrailingCommas.OnlyMultiLine) } else {
+        Option.None
+    }
+}
+
+priv fn parse_ascii_u32(s: str) -> Option<u32> {
+    if s.len == 0u64 { return Option.None }
+    let acc: u64 = 0u64
+    for i in 0..s.len {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return Option.None }
+        acc = acc * 10u64 + (b - '0').to_u64()
+        if acc > std.u32.MAX.to_u64() { return Option.None }
+    }
+    Option.Some(acc.to_u32())
+}

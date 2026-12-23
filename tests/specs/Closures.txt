@@ -1,0 +1,31 @@
+== brace closures, trailing closures, and pipe closures ==
+pub fn closures(xs: Vec<i64>) {
+    let a = schedule({ => refresh() })
+    let b = xs.filter { x => x > 0 }
+    let c = xs.map { (x: i64) -> i64 => x + 1 }
+    let d = retry() { refresh() }
+    let e = run_with(1) { x, mut y: i64, move z: str =>
+        y += x
+        z
+    }
+    let f = apply(1, || 42)
+    let g = apply(1, |x: i64| -> i64 { x * 2 })
+    let h = call_cb(1) |x: i64| { x + 1 }
+    let _ = (a, b, c, d, e, f, g, h)
+}
+
+[expect]
+pub fn closures(xs: Vec<i64>) {
+    let a = schedule({ => refresh() })
+    let b = xs.filter { x => x > 0 }
+    let c = xs.map { (x: i64) -> i64 => x + 1 }
+    let d = retry() { refresh() }
+    let e = run_with(1) { x, mut y: i64, move z: str =>
+        y += x
+        z
+    }
+    let f = apply(1, || 42)
+    let g = apply(1, |x: i64| -> i64 { x * 2 })
+    let h = call_cb(1) |x: i64| { x + 1 }
+    let _ = (a, b, c, d, e, f, g, h)
+}

@@ -1,0 +1,1341 @@
+/// Formatter for Blood modules, namespaces, manifest expressions, and all item declarations.
+namespace dprint.blood.fmt
+
+/// Format the entire parsed file (module or standalone data/manifest expression) into a root `DocId`.
+pub fn fmt_file(mut ctx: FmtCtx) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let prev_hi: u32 = 0u32
+    let emitted_any = false
+
+    // 1. Optional `#!` shebang at the very top of the file.
+    if ctx.shebang is Option.Some(sb) {
+        parts.push(ctx.arena.text_owned(ctx.slice(sb.lo, sb.hi)))
+        prev_hi = sb.hi
+        emitted_any = true
+    }
+
+    // 2. Standalone data/manifest expression (`package.blood`, `workspace.blood`).
+    if ctx.data_root is Option.Some(root_id) {
+        let rsp = ctx.tree.exprs[root_id.index()].span
+        let lead = ctx.leading_comments(rsp.lo, prev_hi, emitted_any)
+        if lead.has_any {
+            if emitted_any { parts.push(ctx.arena.hard_line()) }
+            for d in lead.docs { parts.push(d) }
+            if !lead.ends_with_doc && ctx.lines.has_blank_line_between(lead.last_hi, rsp.lo) {
+                parts.push(ctx.arena.blank_line())
+            } else {
+                parts.push(ctx.arena.hard_line())
+            }
+        } else if emitted_any {
+            if ctx.lines.has_blank_line_between(prev_hi, rsp.lo) {
+                parts.push(ctx.arena.blank_line())
+            } else {
+                parts.push(ctx.arena.hard_line())
+            }
+        }
+        if lead.has_ignore_node {
+            parts.push(ctx.emit_verbatim_span(rsp.lo, rsp.hi))
+        } else {
+            parts.push(fmt_expr(mut ctx, root_id))
+        }
+        if ctx.trailing_comment(rsp.hi, ctx.lines.len) is Option.Some(tc) {
+            parts.push(tc)
+        }
+        prev_hi = rsp.hi
+        emitted_any = true
+        emit_eof_comments(mut ctx, prev_hi, emitted_any, mut parts)
+        if emitted_any { parts.push(ctx.arena.hard_line()) }
+        return ctx.arena.concat(parts)
+    }
+
+    // 3. Top-level module: interleave initial `namespace`, subsequent `scopes`, and `items` in exact source order.
+    let scope_idx: u64 = 0u64
+    let item_idx: u64 = 0u64
+    let did_first_ns = false
+
+    if ctx.first_ns_span is Option.Some(nsp) {
+        did_first_ns = true
+        let lead = ctx.leading_comments(nsp.lo, prev_hi, emitted_any)
+        emit_top_sep(mut ctx, emitted_any, prev_hi, nsp.lo, false, lead, mut parts)
+        if lead.has_ignore_node {
+            parts.push(ctx.emit_verbatim_span(nsp.lo, nsp.hi))
+        } else {
+            parts.push(ctx.arena.text_owned("namespace ${ctx.tree.ns}"))
+        }
+        let next_lo = next_top_lo(ctx.tree, scope_idx, item_idx, ctx.lines.len)
+        if ctx.trailing_comment(nsp.hi, next_lo) is Option.Some(tc) {
+            parts.push(tc)
+        }
+        prev_hi = nsp.hi
+        emitted_any = true
+    }
+    let _ = did_first_ns
+
+    let prev_was_compact = false
+    loop {
+        let has_scope = scope_idx < ctx.tree.scopes.len()
+        let has_item = item_idx < ctx.tree.items.len()
+        if !has_scope && !has_item { break }
+
+        let pick_scope = has_scope
+            && (!has_item || ctx.tree.scopes[scope_idx].span.lo < ctx.tree.items[item_idx].span.lo)
+        if pick_scope {
+            let sc = ctx.tree.scopes[scope_idx].clone()
+            scope_idx = scope_idx + 1u64
+            let lead = ctx.leading_comments(sc.span.lo, prev_hi, emitted_any)
+            emit_top_sep(mut ctx, emitted_any, prev_hi, sc.span.lo, true, lead, mut parts)
+            if lead.has_ignore_node {
+                parts.push(ctx.emit_verbatim_span(sc.span.lo, sc.span.hi))
+            } else {
+                parts.push(ctx.arena.text_owned("namespace ${sc.ns}"))
+            }
+            let next_lo = next_top_lo(ctx.tree, scope_idx, item_idx, ctx.lines.len)
+            if ctx.trailing_comment(sc.span.hi, next_lo) is Option.Some(tc) {
+                parts.push(tc)
+            }
+            prev_hi = sc.span.hi
+            emitted_any = true
+            prev_was_compact = false
+        } else {
+            let it = ctx.tree.items[item_idx].clone()
+            item_idx = item_idx + 1u64
+            let is_compact = item_is_compact(ctx.src, it)
+            let want_blank = emitted_any
+                && !(prev_was_compact && is_compact
+                    && !ctx.lines.has_blank_line_between(prev_hi, it.span.lo))
+            let lead = ctx.leading_comments(it.span.lo, prev_hi, emitted_any)
+            emit_top_sep(mut ctx, emitted_any, prev_hi, it.span.lo, want_blank, lead, mut parts)
+            let next_lo = next_top_lo(ctx.tree, scope_idx, item_idx, ctx.lines.len)
+            if lead.has_ignore_node {
+                parts.push(ctx.emit_verbatim_span(it.span.lo, it.span.hi))
+            } else {
+                parts.push(fmt_item(mut ctx, it, false))
+            }
+            if ctx.trailing_comment(it.span.hi, next_lo) is Option.Some(tc) {
+                parts.push(tc)
+            }
+            prev_hi = it.span.hi
+            emitted_any = true
+            prev_was_compact = is_compact
+        }
+    }
+
+    emit_eof_comments(mut ctx, prev_hi, emitted_any, mut parts)
+    if emitted_any || parts.len() > 0u64 {
+        parts.push(ctx.arena.hard_line())
+    }
+    ctx.arena.concat(parts)
+}
+
+/// Format a single `SurfaceItem` (top-level or container member).
+pub fn fmt_item(
+    mut ctx: FmtCtx,
+    item: blood.SurfaceItem,
+    is_member: bool,
+) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let is_extern_op = item.extern_binding is Option.Some
+
+    // attributes (for extern ops, emit the preserved pre-stripped raw attrs in exact order)
+    let attrs: Vec<blood.SurfaceAttr> = if is_extern_op {
+        ctx.tree.notes.extern_raw_attrs.lookup(item.span.lo) ?? item.attrs.clone()
+    } else {
+        item.attrs.clone()
+    }
+    let prev_attr_hi = item.span.lo
+    for i in 0..attrs.len() {
+        let a = attrs[i].clone()
+        if i > 0u64 {
+            let lead = ctx.leading_comments(a.span.lo, prev_attr_hi, false)
+            if lead.has_any {
+                parts.push(ctx.arena.hard_line())
+                for d in lead.docs { parts.push(d) }
+            }
+            parts.push(ctx.arena.hard_line())
+        }
+        parts.push(fmt_attr(mut ctx, a))
+        let next_at = if i + 1u64 < attrs.len() { attrs[i + 1u64].span.lo } else if item.head
+            > a.span.hi { item.head } else { item.span.hi }
+        if ctx.trailing_comment(a.span.hi, next_at) is Option.Some(tc) {
+            parts.push(tc)
+        }
+        prev_attr_hi = a.span.hi
+    }
+
+    if attrs.len() > 0u64 {
+        let head_lo = if item.head > prev_attr_hi { item.head } else { item.span.hi }
+        let lead = ctx.leading_comments(head_lo, prev_attr_hi, false)
+        if lead.has_any {
+            parts.push(ctx.arena.hard_line())
+            for d in lead.docs { parts.push(d) }
+        }
+        // `@derive impl ...;` keeps `@derive` on its own line if source had newline, or space if inline
+        let keep_inline = (item.kind is blood.SurfaceItemKind.DerivedImpl)
+            && !slice_has_newline(ctx.src, prev_attr_hi, head_lo) && !lead.has_any
+        if keep_inline {
+            parts.push(ctx.arena.text(" "))
+        } else {
+            parts.push(ctx.arena.hard_line())
+        }
+    }
+
+    let vis = ctx.vis_doc(item.vis)
+    let own = match item.ownership {
+        blood.DeclOwnership.Linear => ctx.arena.text("linear "),
+        _ => dprint.blood.doc.EMPTY_DOC,
+    }
+    let _ = is_member
+
+    match item.kind.clone() {
+        blood.SurfaceItemKind.Fn { generics, params, ret, needs_row, fails_row, body } => {
+            parts.push(
+                fmt_fn_header(
+                    mut ctx,
+                    vis,
+                    item.name,
+                    item.name_span,
+                    generics,
+                    params,
+                    ret,
+                    item.from_clause,
+                    item.from_braced,
+                    needs_row,
+                    fails_row,
+                    item.contracts,
+                    item.extern_binding,
+                    item.span,
+                ),
+            )
+            parts.push(ctx.arena.text(" "))
+            parts.push(fmt_block(mut ctx, body, false))
+        },
+        blood.SurfaceItemKind.Sig { generics, params, ret, needs_row, fails_row } => {
+            parts.push(
+                fmt_fn_header(
+                    mut ctx,
+                    vis,
+                    item.name,
+                    item.name_span,
+                    generics,
+                    params,
+                    ret,
+                    item.from_clause,
+                    item.from_braced,
+                    needs_row,
+                    fails_row,
+                    item.contracts,
+                    item.extern_binding,
+                    item.span,
+                ),
+            )
+            if item.intrinsic is Option.Some(iname) {
+                parts.push(ctx.arena.text_owned(" = @intrinsic(\"${iname}\")"))
+            } else if item.extern_binding is Option.Some(sym) {
+                if blood.ffi_binding(sym.name) is blood.FfiBinding.Plain {
+                    parts.push(ctx.arena.text_owned(" = \"${sym.name}\""))
+                }
+            }
+        },
+        blood.SurfaceItemKind.Struct { fields } => {
+            parts.push(vis)
+            parts.push(own)
+            parts.push(ctx.arena.text("struct "))
+            parts.push(ctx.path_doc(item.name, item.name_span))
+            parts.push(fmt_generics(mut ctx, item.generics, item.name_span.hi, item.span.hi))
+            parts.push(ctx.arena.text(" "))
+            let open = ctx.find_punct_in(
+                item.name_span.hi,
+                item.span.hi,
+                blood.Punct.LBrace,
+            ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
+            parts.push(fmt_struct_fields(mut ctx, fields, open.hi, item.span.hi - 1u32))
+        },
+        blood.SurfaceItemKind.Enum { variants } => {
+            parts.push(vis)
+            parts.push(own)
+            parts.push(ctx.arena.text("enum "))
+            parts.push(ctx.path_doc(item.name, item.name_span))
+            parts.push(fmt_generics(mut ctx, item.generics, item.name_span.hi, item.span.hi))
+            parts.push(ctx.arena.text(" "))
+            let open = ctx.find_punct_in(
+                item.name_span.hi,
+                item.span.hi,
+                blood.Punct.LBrace,
+            ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
+            parts.push(fmt_enum_variants(mut ctx, variants, open.hi, item.span.hi - 1u32))
+        },
+        blood.SurfaceItemKind.Const { ty, value } => {
+            parts.push(vis)
+            parts.push(ctx.arena.text("const "))
+            parts.push(ctx.path_doc(item.name, item.name_span))
+            parts.push(ctx.arena.text(": "))
+            parts.push(fmt_type(mut ctx, ty))
+            parts.push(ctx.arena.text(" = "))
+            parts.push(fmt_expr(mut ctx, value))
+        },
+        blood.SurfaceItemKind.Test { params, body, is_prop, guard } => {
+            parts.push(if is_prop { ctx.arena.text("prop ") } else { ctx.arena.text("test ") })
+            parts.push(ctx.arena.text_owned(ctx.slice(item.name_span.lo, item.name_span.hi)))
+            if params.len() > 0u64 {
+                let open = ctx.find_punct_in(
+                    item.name_span.hi,
+                    ctx.tree.exprs[body.index()].span.lo,
+                    blood.Punct.LParen,
+                ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
+                let close = ctx.rfind_punct_in(
+                    open.hi,
+                    ctx.tree.exprs[body.index()].span.lo,
+                    blood.Punct.RParen,
+                ) ?? blood.TextSpan {
+                    lo: ctx.tree.exprs[body.index()].span.lo,
+                    hi: ctx.tree.exprs[body.index()].span.lo,
+                }
+                parts.push(fmt_param_list(mut ctx, params, open.hi, close.lo, Option.None))
+            }
+            if guard is Option.Some(g) {
+                parts.push(ctx.arena.text(" where "))
+                parts.push(fmt_expr(mut ctx, g))
+            }
+            parts.push(ctx.arena.text(" "))
+            // distinguish `test "t" provide { ... } { ... }` from `test "t" { ... }`
+            let bsp = ctx.tree.exprs[body.index()].span
+            if bsp.lo.to_u64() < ctx.src.len && ctx.src.byte(bsp.lo.to_u64()) != '{' {
+                if ctx.tree.exprs[body.index()].kind is blood.SurfaceExprKind.Block {
+                    tail: Option.Some(prov_id),
+                    ..
+                } {
+                    parts.push(fmt_expr(mut ctx, prov_id))
+                } else {
+                    parts.push(fmt_block(mut ctx, body, false))
+                }
+            } else {
+                parts.push(fmt_block(mut ctx, body, false))
+            }
+        },
+        blood.SurfaceItemKind.Trait { generics, members } => {
+            parts.push(vis)
+            parts.push(ctx.arena.text("trait "))
+            parts.push(ctx.path_doc(item.name, item.name_span))
+            parts.push(fmt_generics(mut ctx, generics, item.name_span.hi, item.span.hi))
+            parts.push(ctx.arena.text(" "))
+            let open = ctx.find_punct_in(
+                item.name_span.hi,
+                item.span.hi,
+                blood.Punct.LBrace,
+            ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
+            parts.push(
+                fmt_member_block(mut ctx, members, Option.None, open.hi, item.span.hi - 1u32),
+            )
+        },
+        blood.SurfaceItemKind.Service { members, shareable, default_layer } => {
+            parts.push(vis)
+            if shareable { parts.push(ctx.arena.text("shareable ")) }
+            let is_extern = members.len() > 0u64
+                && ctx.tree.members[members[0u64].index()].extern_binding is Option.Some
+            if is_extern { parts.push(ctx.arena.text("extern ")) }
+            parts.push(ctx.arena.text("service "))
+            parts.push(ctx.path_doc(item.name, item.name_span))
+            if default_layer is Option.Some(dl) {
+                parts.push(ctx.arena.text(" default "))
+                parts.push(fmt_type(mut ctx, dl))
+            }
+            parts.push(ctx.arena.text(" "))
+            let open = ctx.find_punct_in(
+                item.name_span.hi,
+                item.span.hi,
+                blood.Punct.LBrace,
+            ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
+            parts.push(
+                fmt_member_block(mut ctx, members, Option.None, open.hi, item.span.hi - 1u32),
+            )
+        },
+        blood.SurfaceItemKind.Layer {
+            params,
+            services,
+            needs_row,
+            fails_row,
+            members,
+            forward,
+        } => {
+            parts.push(vis)
+            parts.push(ctx.arena.text("layer "))
+            parts.push(ctx.path_doc(item.name, item.name_span))
+            let after_name = item.name_span.hi
+            if params.len() > 0u64 {
+                let colon_lo = match ctx.find_punct_in(
+                    after_name,
+                    item.span.hi,
+                    blood.Punct.Colon,
+                ) {
+                    Option.Some(s) => s.lo,
+                    Option.None => item.span.hi,
+                }
+                let open = ctx.find_punct_in(
+                    after_name,
+                    colon_lo,
+                    blood.Punct.LParen,
+                ) ?? blood.TextSpan { lo: after_name, hi: after_name }
+                let close = ctx.rfind_punct_in(
+                    open.hi,
+                    colon_lo,
+                    blood.Punct.RParen,
+                ) ?? blood.TextSpan { lo: colon_lo, hi: colon_lo }
+                parts.push(fmt_param_list(mut ctx, params, open.hi, close.lo, Option.None))
+            }
+            parts.push(ctx.arena.text(": "))
+            for i in 0..services.len() {
+                if i > 0u64 { parts.push(ctx.arena.text(", ")) }
+                parts.push(fmt_type(mut ctx, services[i]))
+            }
+            if needs_row is Option.Some(nr) {
+                parts.push(ctx.arena.text(" needs "))
+                parts.push(fmt_row_types(mut ctx, nr, false))
+            }
+            parts.push(fmt_fails_row(mut ctx, fails_row))
+            parts.push(ctx.arena.text(" "))
+            let body_lbrace = find_layer_body_lbrace(
+                ctx,
+                services,
+                needs_row,
+                fails_row,
+                item.span.hi,
+            )
+            parts.push(
+                fmt_member_block(mut ctx, members, forward, body_lbrace.hi, item.span.hi - 1u32),
+            )
+        },
+        blood.SurfaceItemKind.LayerLet { ty, value } => {
+            parts.push(ctx.arena.text("let "))
+            parts.push(ctx.ident_doc(item.name, item.name_span.lo))
+            parts.push(ctx.arena.text(": "))
+            parts.push(fmt_type(mut ctx, ty))
+            parts.push(ctx.arena.text(" = "))
+            parts.push(fmt_expr(mut ctx, value))
+        },
+        blood.SurfaceItemKind.Bundle { items: bitems } => {
+            parts.push(vis)
+            let kw = if is_legacy_layer_bundle(ctx, item.head, item.name_span.lo) {
+                "layer "
+            } else {
+                "bundle "
+            }
+            parts.push(ctx.arena.text(kw))
+            parts.push(ctx.path_doc(item.name, item.name_span))
+            parts.push(ctx.arena.text(" = "))
+            let open = ctx.find_punct_in(
+                item.name_span.hi,
+                item.span.hi,
+                blood.Punct.LBrace,
+            ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
+            let close = ctx.rfind_punct_in(
+                open.hi,
+                item.span.hi,
+                blood.Punct.RBrace,
+            ) ?? blood.TextSpan { lo: item.span.hi, hi: item.span.hi }
+            parts.push(fmt_braced_type_list(mut ctx, bitems, open.hi, close.lo))
+        },
+        blood.SurfaceItemKind.Impl { generics, trait_ty, for_ty, members } => {
+            parts.push(vis)
+            parts.push(ctx.arena.text("impl"))
+            parts.push(
+                fmt_generics(
+                    mut ctx,
+                    generics,
+                    item.span.lo,
+                    ctx.tree.types[trait_ty.index()].span.lo,
+                ),
+            )
+            parts.push(ctx.arena.text(" "))
+            parts.push(fmt_type(mut ctx, trait_ty))
+            parts.push(ctx.arena.text(" for "))
+            parts.push(fmt_type(mut ctx, for_ty))
+            parts.push(ctx.arena.text(" "))
+            let open = ctx.find_punct_in(
+                ctx.tree.types[for_ty.index()].span.hi,
+                item.span.hi,
+                blood.Punct.LBrace,
+            ) ?? blood.TextSpan {
+                lo: ctx.tree.types[for_ty.index()].span.hi,
+                hi: ctx.tree.types[for_ty.index()].span.hi,
+            }
+            parts.push(
+                fmt_member_block(mut ctx, members, Option.None, open.hi, item.span.hi - 1u32),
+            )
+        },
+        blood.SurfaceItemKind.DerivedImpl { generics, trait_ty, for_ty } => {
+            parts.push(vis)
+            parts.push(ctx.arena.text("impl"))
+            parts.push(
+                fmt_generics(
+                    mut ctx,
+                    generics,
+                    item.span.lo,
+                    ctx.tree.types[trait_ty.index()].span.lo,
+                ),
+            )
+            parts.push(ctx.arena.text(" "))
+            parts.push(fmt_type(mut ctx, trait_ty))
+            parts.push(ctx.arena.text(" for "))
+            parts.push(fmt_type(mut ctx, for_ty))
+            // derived impls always keep their terminating semicolon
+            parts.push(ctx.arena.text(";"))
+        },
+        blood.SurfaceItemKind.Alias { ty, rule } => {
+            parts.push(vis)
+            parts.push(ctx.arena.text("type "))
+            parts.push(ctx.path_doc(item.name, item.name_span))
+            parts.push(ctx.arena.text(" = "))
+            parts.push(fmt_type(mut ctx, ty))
+            if rule is Option.Some(r) {
+                parts.push(ctx.arena.text(" where "))
+                parts.push(fmt_expr(mut ctx, r))
+            }
+        },
+        blood.SurfaceItemKind.Cleanup { kind, action } => {
+            let kw = if kind is blood.DeferKind.OnFail { "errdefer " } else { "defer " }
+            parts.push(ctx.arena.text(kw))
+            parts.push(fmt_expr(mut ctx, action))
+        },
+    }
+
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_attr(mut ctx: FmtCtx, attr: blood.SurfaceAttr) -> dprint.blood.doc.DocId {
+    let head = ctx.arena.text_owned("@${attr.path}")
+    if attr.args.len() == 0u64 {
+        return head
+    }
+    let open = ctx.find_punct_in(attr.span.lo, attr.span.hi, blood.Punct.LParen) ?? blood.TextSpan {
+        lo: attr.span.lo,
+        hi: attr.span.lo,
+    }
+    let close_lo = if attr.span.hi > 0u32 { attr.span.hi - 1u32 } else { attr.span.hi }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(attr.args.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(attr.args.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(attr.args.len())
+    let prev_end = open.hi
+    for i in 0..attr.args.len() {
+        let arg = attr.args[i].clone()
+        let vsp = ctx.tree.exprs[arg.value.index()].span
+        let alo = if arg.key.len > 0u64 { find_field_name_lo(ctx, prev_end, vsp.lo) } else {
+            vsp.lo
+        }
+        let lead = ctx.leading_comments(alo, prev_end, i > 0u64)
+        let adoc = if arg.key.len > 0u64 {
+            let kdoc = ctx.ident_doc(arg.key, alo)
+            ctx.arena.triple(kdoc, ctx.arena.text(": "), fmt_expr(mut ctx, arg.value))
+        } else {
+            fmt_expr(mut ctx, arg.value)
+        }
+        let next_limit = if i + 1u64 < attr.args.len() {
+            ctx.tree.exprs[attr.args[i + 1u64].value.index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(vsp.hi, next_limit)
+        entries.push(ListEntry { doc: adoc, lo: alo, hi: vsp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = vsp.hi
+    }
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open.hi, entries[0u64].lo)
+    let list_doc = ctx.finish_comma_list(
+        "(",
+        ")",
+        open.hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        false,
+        force_break,
+        false,
+        true,
+    )
+    ctx.arena.pair(head, list_doc)
+}
+
+priv fn fmt_generics(
+    mut ctx: FmtCtx,
+    generics: Vec<blood.SurfaceGeneric>,
+    after_lo: u32,
+    limit_hi: u32,
+) -> dprint.blood.doc.DocId {
+    if generics.len() == 0u64 { return dprint.blood.doc.EMPTY_DOC }
+    let open = ctx.find_punct_in(after_lo, limit_hi, blood.Punct.Lt) ?? blood.TextSpan {
+        lo: after_lo,
+        hi: after_lo,
+    }
+    let last_g = generics[generics.len() - 1u64].clone()
+    let last_hi = match last_g.default {
+        Option.Some(d) => ctx.tree.types[d.index()].span.hi,
+        Option.None => last_g.span.hi,
+    }
+    let close = ctx.find_punct_in(last_hi, limit_hi, blood.Punct.Gt) ?? blood.TextSpan {
+        lo: last_hi,
+        hi: last_hi,
+    }
+
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(generics.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(generics.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(generics.len())
+    let prev_end = open.hi
+
+    for i in 0..generics.len() {
+        let g = generics[i].clone()
+        let ghi = match g.default {
+            Option.Some(d) => ctx.tree.types[d.index()].span.hi,
+            Option.None => g.span.hi,
+        }
+        let lead = ctx.leading_comments(g.span.lo, prev_end, i > 0u64)
+        let gdoc = fmt_one_generic(mut ctx, g)
+        let next_limit = if i + 1u64 < generics.len() { generics[i + 1u64].span.lo } else {
+            close.lo
+        }
+        let trail = ctx.trailing_comment(ghi, next_limit)
+        entries.push(ListEntry { doc: gdoc, lo: g.span.lo, hi: ghi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = ghi
+    }
+
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open.hi, entries[0u64].lo)
+    ctx.finish_comma_list(
+        "<",
+        ">",
+        open.hi,
+        close.lo,
+        entries,
+        leads,
+        trails,
+        false,
+        force_break,
+        false,
+        false,
+    )
+}
+
+priv fn fmt_one_generic(mut ctx: FmtCtx, g: blood.SurfaceGeneric) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = [ctx.ident_doc(g.name, g.span.lo)]
+    // merge `bounds` and `relaxed` sorted by `span.lo` so written order (`?Discard + Eq` vs `Eq + ?Discard`) is preserved
+    let total_bounds = g.bounds.len() + g.relaxed.len()
+    if total_bounds > 0u64 {
+        let b_ids: Vec<blood.SurfaceTyId> = Vec.with_capacity<blood.SurfaceTyId>(total_bounds)
+        let b_relax: Vec<bool> = Vec.with_capacity<bool>(total_bounds)
+        let b_los: Vec<u32> = Vec.with_capacity<u32>(total_bounds)
+        for tid in g.bounds {
+            b_ids.push(tid)
+            b_relax.push(false)
+            b_los.push(ctx.tree.types[tid.index()].span.lo)
+        }
+        for tid in g.relaxed {
+            b_ids.push(tid)
+            b_relax.push(true)
+            b_los.push(ctx.tree.types[tid.index()].span.lo)
+        }
+        // insertion sort by source offset
+        for i in 1..total_bounds {
+            let j = i
+            while j > 0u64 && b_los[j - 1u64] > b_los[j] {
+                let tmp_id = b_ids[j - 1u64]
+                b_ids[j - 1u64] = b_ids[j]
+                b_ids[j] = tmp_id
+                let tmp_r = b_relax[j - 1u64]
+                b_relax[j - 1u64] = b_relax[j]
+                b_relax[j] = tmp_r
+                let tmp_l = b_los[j - 1u64]
+                b_los[j - 1u64] = b_los[j]
+                b_los[j] = tmp_l
+                j = j - 1u64
+            }
+        }
+        parts.push(ctx.arena.text(": "))
+        for i in 0..total_bounds {
+            if i > 0u64 { parts.push(ctx.arena.text(" + ")) }
+            if b_relax[i] { parts.push(ctx.arena.text("?")) }
+            parts.push(fmt_type(mut ctx, b_ids[i]))
+        }
+    }
+    if g.default is Option.Some(d) {
+        parts.push(ctx.arena.text(" = "))
+        parts.push(fmt_type(mut ctx, d))
+    }
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_fn_header(
+    mut ctx: FmtCtx,
+    vis: dprint.blood.doc.DocId,
+    name: str,
+    name_span: blood.TextSpan,
+    generics: Vec<blood.SurfaceGeneric>,
+    params: Vec<blood.SurfaceParam>,
+    ret: Option<blood.SurfaceTyId>,
+    from_clause: Option<Vec<str>>,
+    from_braced: bool,
+    needs_row: Option<Vec<blood.SurfaceTyId>>,
+    fails_row: blood.FailsRow,
+    contracts: Vec<blood.SurfaceContract>,
+    extern_binding: Option<blood.SurfaceSymbol>,
+    item_span: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = [
+        vis,
+        ctx.arena.text("fn "),
+        ctx.path_doc(name, name_span),
+    ]
+    let after_name = name_span.hi
+    let lparen = find_fn_params_lparen(ctx, after_name, generics, item_span.hi)
+    if generics.len() > 0u64 {
+        parts.push(fmt_generics(mut ctx, generics, after_name, lparen.lo))
+    }
+    let rparen = find_matching_rparen(ctx, lparen.lo, item_span.hi)
+    parts.push(fmt_param_list(mut ctx, params, lparen.hi, rparen.lo, extern_binding))
+    if ret is Option.Some(r) {
+        parts.push(ctx.arena.text(" -> "))
+        parts.push(fmt_type(mut ctx, r))
+    }
+    if from_clause is Option.Some(fnames) {
+        parts.push(ctx.arena.text(" from "))
+        if from_braced || fnames.len() == 0u64 {
+            parts.push(fmt_ident_brace_list(mut ctx, fnames))
+        } else {
+            for i in 0..fnames.len() {
+                if i > 0u64 { parts.push(ctx.arena.text(", ")) }
+                parts.push(ctx.arena.text(fnames[i]))
+            }
+        }
+    }
+    if needs_row is Option.Some(nr) {
+        parts.push(ctx.arena.text(" needs "))
+        parts.push(fmt_row_types(mut ctx, nr, false))
+    }
+    parts.push(fmt_fails_row(mut ctx, fails_row))
+    if contracts.len() > 0u64 {
+        let first_c_lo = ctx.tree.exprs[contracts[0u64].cond.index()].span.lo
+        let kw_idx = ctx.token_index_at_or_after(first_c_lo)
+        let kw_on_new_line = kw_idx > 0u64 && ctx.tokens[kw_idx - 1u64].newline
+        let multiline_contracts = contracts.len() > 1u64 || kw_on_new_line
+        let c_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+        for c in contracts {
+            let kw = if c.promise { "ensures " } else { "requires " }
+            let cdoc = ctx.arena.pair(ctx.arena.text(kw), fmt_expr(mut ctx, c.cond))
+            if multiline_contracts {
+                c_parts.push(ctx.arena.hard_line())
+                c_parts.push(cdoc)
+            } else {
+                c_parts.push(ctx.arena.text(" "))
+                c_parts.push(cdoc)
+            }
+        }
+        if multiline_contracts {
+            parts.push(ctx.arena.indent(ctx.arena.concat(c_parts)))
+        } else {
+            parts.push(ctx.arena.concat(c_parts))
+        }
+    }
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_param_list(
+    mut ctx: FmtCtx,
+    params: Vec<blood.SurfaceParam>,
+    open_hi: u32,
+    close_lo: u32,
+    extern_binding: Option<blood.SurfaceSymbol>,
+) -> dprint.blood.doc.DocId {
+    if params.len() == 0u64 {
+        return ctx.empty_delimited("(", ")", open_hi, close_lo)
+    }
+    let ptr_mask: u64 = match extern_binding {
+        Option.Some(sym) => sym.ptr_params,
+        Option.None => 0u64,
+    }
+    let var_from: Option<u8> = match extern_binding {
+        Option.Some(sym) => sym.variadic_from,
+        Option.None => Option.None,
+    }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(params.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(params.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(params.len())
+    let prev_end = open_hi
+
+    for i in 0..params.len() {
+        let p = params[i].clone()
+        let lead = ctx.leading_comments(p.span.lo, prev_end, i > 0u64)
+        let p_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+        if var_from is Option.Some(vf) && i == vf.to_u64() {
+            p_parts.push(ctx.arena.text("..."))
+        }
+        if i < 64u64 && ((ptr_mask >> i) & 1u64) != 0u64 {
+            p_parts.push(ctx.arena.text("@ptr "))
+        }
+        for a in p.attrs {
+            p_parts.push(fmt_attr(mut ctx, a))
+            p_parts.push(ctx.arena.text(" "))
+        }
+        p_parts.push(ctx.binder_doc(p.binder))
+        if p.name.len == 0u64 {
+            p_parts.push(ctx.arena.text("_"))
+        } else {
+            let name_lo = find_param_name_lo(ctx, p.span.lo, ctx.tree.types[p.ty.index()].span.lo)
+            p_parts.push(ctx.ident_doc(p.name, name_lo))
+        }
+        p_parts.push(ctx.arena.text(": "))
+        p_parts.push(fmt_type(mut ctx, p.ty))
+        if p.default is Option.Some(def) {
+            p_parts.push(ctx.arena.text(" = "))
+            p_parts.push(fmt_expr(mut ctx, def))
+        }
+        let next_limit = if i + 1u64 < params.len() { params[i + 1u64].span.lo } else { close_lo }
+        let trail = ctx.trailing_comment(p.span.hi, next_limit)
+        entries.push(ListEntry { doc: ctx.arena.concat(p_parts), lo: p.span.lo, hi: p.span.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = p.span.hi
+    }
+
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    ctx.finish_comma_list(
+        "(",
+        ")",
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        false,
+        force_break,
+        false,
+        true,
+    )
+}
+
+priv fn find_param_name_lo(ctx: FmtCtx, param_lo: u32, ty_lo: u32) -> u32 {
+    let colon = ctx.rfind_punct_in(param_lo, ty_lo, blood.Punct.Colon)
+    match colon {
+        Option.Some(cs) => {
+            let idx = ctx.token_index_at_or_after(cs.lo)
+            if idx > 0u64 { ctx.tokens[idx - 1u64].span.lo } else { param_lo }
+        },
+        Option.None => param_lo,
+    }
+}
+
+priv fn fmt_row_types(
+    mut ctx: FmtCtx,
+    tys: Vec<blood.SurfaceTyId>,
+    include_e: bool,
+) -> dprint.blood.doc.DocId {
+    if tys.len() == 0u64 && !include_e {
+        return ctx.arena.text("{}")
+    }
+    let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("{ ")]
+    let count: u64 = 0u64
+    if include_e {
+        parts.push(ctx.arena.text("E"))
+        count = 1u64
+    }
+    for tid in tys {
+        if count > 0u64 { parts.push(ctx.arena.text(", ")) }
+        parts.push(fmt_type(mut ctx, tid))
+        count = count + 1u64
+    }
+    parts.push(ctx.arena.text(" }"))
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_fails_row(mut ctx: FmtCtx, row: blood.FailsRow) -> dprint.blood.doc.DocId {
+    match row {
+        blood.FailsRow.None => dprint.blood.doc.EMPTY_DOC,
+        blood.FailsRow.Declared { errors } => {
+            ctx.arena.pair(ctx.arena.text(" fails "), fmt_row_types(mut ctx, errors, false))
+        },
+        blood.FailsRow.Forwarded { errors } => {
+            if errors.len() == 0u64 {
+                ctx.arena.text(" fails E")
+            } else {
+                ctx.arena.pair(ctx.arena.text(" fails "), fmt_row_types(mut ctx, errors, true))
+            }
+        },
+    }
+}
+
+priv fn fmt_struct_fields(
+    mut ctx: FmtCtx,
+    fields: Vec<blood.SurfaceField>,
+    open_hi: u32,
+    close_lo: u32,
+) -> dprint.blood.doc.DocId {
+    if fields.len() == 0u64 {
+        return ctx.empty_delimited("{", "}", open_hi, close_lo)
+    }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(fields.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(fields.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(fields.len())
+    let prev_end = open_hi
+
+    for i in 0..fields.len() {
+        let f = fields[i].clone()
+        let lead = ctx.leading_comments(f.span.lo, prev_end, i > 0u64)
+        let next_limit = if i + 1u64 < fields.len() { fields[i + 1u64].span.lo } else { close_lo }
+        let fdoc = if lead.has_ignore_node {
+            ctx.emit_verbatim_span(f.span.lo, f.span.hi)
+        } else {
+            fmt_one_field(mut ctx, f)
+        }
+        let trail = ctx.trailing_comment(f.span.hi, next_limit)
+        entries.push(ListEntry { doc: fdoc, lo: f.span.lo, hi: f.span.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = f.span.hi
+    }
+
+    let force_break = slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    ctx.finish_comma_list(
+        "{",
+        "}",
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        true,
+        force_break,
+        false,
+        true,
+    )
+}
+
+priv fn fmt_one_field(mut ctx: FmtCtx, f: blood.SurfaceField) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    for a in f.attrs {
+        parts.push(fmt_attr(mut ctx, a))
+        parts.push(ctx.arena.hard_line())
+    }
+    parts.push(ctx.vis_doc(f.vis))
+    let name_lo = find_param_name_lo(ctx, f.span.lo, ctx.tree.types[f.ty.index()].span.lo)
+    parts.push(ctx.ident_doc(f.name, name_lo))
+    parts.push(ctx.arena.text(": "))
+    parts.push(fmt_type(mut ctx, f.ty))
+    if f.default is Option.Some(def) {
+        parts.push(ctx.arena.text(" = "))
+        parts.push(fmt_expr(mut ctx, def))
+    }
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_enum_variants(
+    mut ctx: FmtCtx,
+    variants: Vec<blood.SurfaceVariant>,
+    open_hi: u32,
+    close_lo: u32,
+) -> dprint.blood.doc.DocId {
+    if variants.len() == 0u64 {
+        return ctx.empty_delimited("{", "}", open_hi, close_lo)
+    }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(variants.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(variants.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(variants.len())
+    let prev_end = open_hi
+
+    for i in 0..variants.len() {
+        let v = variants[i].clone()
+        let lead = ctx.leading_comments(v.span.lo, prev_end, i > 0u64)
+        let next_limit = if i + 1u64 < variants.len() { variants[i + 1u64].span.lo } else {
+            close_lo
+        }
+        let vdoc = if lead.has_ignore_node {
+            ctx.emit_verbatim_span(v.span.lo, v.span.hi)
+        } else {
+            fmt_one_variant(mut ctx, v)
+        }
+        let trail = ctx.trailing_comment(v.span.hi, next_limit)
+        entries.push(ListEntry { doc: vdoc, lo: v.span.lo, hi: v.span.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = v.span.hi
+    }
+
+    let force_break = slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    ctx.finish_comma_list(
+        "{",
+        "}",
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        true,
+        force_break,
+        false,
+        true,
+    )
+}
+
+priv fn fmt_one_variant(mut ctx: FmtCtx, v: blood.SurfaceVariant) -> dprint.blood.doc.DocId {
+    let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    for a in v.attrs {
+        parts.push(fmt_attr(mut ctx, a))
+        parts.push(ctx.arena.hard_line())
+    }
+    parts.push(ctx.vis_doc(v.vis))
+    parts.push(ctx.arena.text(v.name))
+    if v.fields.len() > 0u64 {
+        if ctx.tree.notes.positional_variants.contains(v.span.lo) {
+            let open = ctx.find_punct_in(
+                v.span.lo,
+                v.span.hi,
+                blood.Punct.LParen,
+            ) ?? blood.TextSpan { lo: v.span.lo, hi: v.span.lo }
+            let close_lo = if v.span.hi > 0u32 { v.span.hi - 1u32 } else { v.span.hi }
+            let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(v.fields.len())
+            let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(v.fields.len())
+            let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+                Option<dprint.blood.doc.DocId>,
+            >(v.fields.len())
+            let pe = open.hi
+            for j in 0..v.fields.len() {
+                let f = v.fields[j]
+                let tsp = ctx.tree.types[f.ty.index()].span
+                let ld = ctx.leading_comments(tsp.lo, pe, j > 0u64)
+                let doc = fmt_type(mut ctx, f.ty)
+                let nl = if j + 1u64 < v.fields.len() {
+                    ctx.tree.types[v.fields[j + 1u64].ty.index()].span.lo
+                } else { close_lo }
+                let tr = ctx.trailing_comment(tsp.hi, nl)
+                entries.push(ListEntry { doc, lo: tsp.lo, hi: tsp.hi })
+                leads.push(move ld)
+                trails.push(tr)
+                pe = tsp.hi
+            }
+            let fb = entries.len() > 0u64 && slice_has_newline(ctx.src, open.hi, entries[0u64].lo)
+            parts.push(
+                ctx.finish_comma_list(
+                    "(",
+                    ")",
+                    open.hi,
+                    close_lo,
+                    entries,
+                    leads,
+                    trails,
+                    false,
+                    fb,
+                    false,
+                    true,
+                ),
+            )
+        } else {
+            let open = ctx.find_punct_in(
+                v.span.lo,
+                v.span.hi,
+                blood.Punct.LBrace,
+            ) ?? blood.TextSpan { lo: v.span.lo, hi: v.span.lo }
+            parts.push(ctx.arena.text(" "))
+            parts.push(fmt_struct_fields(mut ctx, v.fields, open.hi, v.span.hi - 1u32))
+        }
+    }
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_member_block(
+    mut ctx: FmtCtx,
+    members: Vec<blood.SurfaceMemberId>,
+    forward: Option<blood.TextSpan>,
+    open_hi: u32,
+    close_lo: u32,
+) -> dprint.blood.doc.DocId {
+    if members.len() == 0u64 && forward is Option.None {
+        return ctx.empty_delimited("{", "}", open_hi, close_lo)
+    }
+    let inner: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let prev_hi = open_hi
+    let n = members.len()
+
+    for i in 0..n {
+        let m = ctx.tree.members[members[i].index()].clone()
+        let lead = ctx.leading_comments(m.span.lo, prev_hi, i > 0u64)
+        let lead_starts_blank = lead.has_any && lead.docs.len() > 0u64
+            && (ctx.arena.nodes[lead.docs[0u64].raw.to_u64()] is dprint.blood.doc.DocNode.BlankLine)
+        if i == 0u64 {
+            if !lead_starts_blank { inner.push(ctx.arena.hard_line()) }
+        } else if lead_starts_blank {
+            ()
+        } else if !lead.has_any && ctx.lines.has_blank_line_between(prev_hi, m.span.lo) {
+            inner.push(ctx.arena.blank_line())
+        } else {
+            inner.push(ctx.arena.hard_line())
+        }
+        if lead.has_any {
+            for d in lead.docs { inner.push(d) }
+            if !lead.ends_with_doc && ctx.lines.has_blank_line_between(lead.last_hi, m.span.lo) {
+                inner.push(ctx.arena.blank_line())
+            } else {
+                inner.push(ctx.arena.hard_line())
+            }
+        }
+        let next_limit = if i + 1u64 < n {
+            ctx.tree.members[members[i + 1u64].index()].span.lo
+        } else if forward is Option.Some(fsp) {
+            fsp.lo
+        } else { close_lo }
+        if lead.has_ignore_node {
+            inner.push(ctx.emit_verbatim_span(m.span.lo, m.span.hi))
+        } else {
+            inner.push(fmt_item(mut ctx, m, true))
+        }
+        if ctx.trailing_comment(m.span.hi, next_limit) is Option.Some(tc) {
+            inner.push(tc)
+        }
+        prev_hi = m.span.hi
+    }
+
+    if forward is Option.Some(fsp) {
+        let lead = ctx.leading_comments(fsp.lo, prev_hi, n > 0u64)
+        if n == 0u64 {
+            inner.push(ctx.arena.hard_line())
+        } else if !lead.has_any && ctx.lines.has_blank_line_between(prev_hi, fsp.lo) {
+            inner.push(ctx.arena.blank_line())
+        } else {
+            inner.push(ctx.arena.hard_line())
+        }
+        if lead.has_any {
+            for d in lead.docs { inner.push(d) }
+            inner.push(ctx.arena.hard_line())
+        }
+        inner.push(ctx.arena.text(".."))
+        if ctx.trailing_comment(fsp.hi, close_lo) is Option.Some(tc) {
+            inner.push(tc)
+        }
+        prev_hi = fsp.hi
+    }
+
+    let dangling = ctx.leading_comments(close_lo, prev_hi, true)
+    if dangling.has_any {
+        let dang_starts_blank = dangling.docs.len() > 0u64
+            && (ctx.arena.nodes[dangling.docs[0u64].raw.to_u64()] is dprint.blood.doc.DocNode.BlankLine)
+        if !dang_starts_blank { inner.push(ctx.arena.hard_line()) }
+        for d in dangling.docs { inner.push(d) }
+    }
+
+    let indented = ctx.arena.indent(ctx.arena.concat(inner))
+    ctx.arena.concat([ctx.arena.text("{"), indented, ctx.arena.hard_line(), ctx.arena.text("}")])
+}
+
+priv fn fmt_braced_type_list(
+    mut ctx: FmtCtx,
+    tys: Vec<blood.SurfaceTyId>,
+    open_hi: u32,
+    close_lo: u32,
+) -> dprint.blood.doc.DocId {
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(tys.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(tys.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(tys.len())
+    let prev_end = open_hi
+    for i in 0..tys.len() {
+        let t = tys[i]
+        let tsp = ctx.tree.types[t.index()].span
+        let lead = ctx.leading_comments(tsp.lo, prev_end, i > 0u64)
+        let doc = fmt_type(mut ctx, t)
+        let next_limit = if i + 1u64 < tys.len() {
+            ctx.tree.types[tys[i + 1u64].index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(tsp.hi, next_limit)
+        entries.push(ListEntry { doc, lo: tsp.lo, hi: tsp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = tsp.hi
+    }
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    ctx.finish_comma_list(
+        "{",
+        "}",
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        true,
+        force_break,
+        false,
+        true,
+    )
+}
+
+priv fn find_fn_params_lparen(
+    ctx: FmtCtx,
+    after_name: u32,
+    generics: Vec<blood.SurfaceGeneric>,
+    limit: u32,
+) -> blood.TextSpan {
+    let search_from = if generics.len() > 0u64 {
+        let lg = generics[generics.len() - 1u64].clone()
+        let ghi = match lg.default {
+            Option.Some(d) => ctx.tree.types[d.index()].span.hi,
+            Option.None => lg.span.hi,
+        }
+        match ctx.find_punct_in(ghi, limit, blood.Punct.Gt) {
+            Option.Some(gt) => gt.hi,
+            Option.None => ghi,
+        }
+    } else { after_name }
+    ctx.find_punct_in(search_from, limit, blood.Punct.LParen) ?? blood.TextSpan {
+        lo: search_from,
+        hi: search_from,
+    }
+}
+
+priv fn find_matching_rparen(ctx: FmtCtx, lparen_lo: u32, limit: u32) -> blood.TextSpan {
+    let i = ctx.token_index_at_or_after(lparen_lo)
+    let depth: u32 = 0u32
+    while i < ctx.tokens.len() && ctx.tokens[i].span.lo < limit {
+        match ctx.tokens[i].kind {
+            blood.Tok.Punct { p: blood.Punct.LParen } => depth = depth + 1u32,
+            blood.Tok.Punct { p: blood.Punct.RParen } => {
+                if depth <= 1u32 { return ctx.tokens[i].span }
+                depth = depth - 1u32
+            },
+            _ => (),
+        }
+        i = i + 1u64
+    }
+    blood.TextSpan { lo: limit, hi: limit }
+}
+
+priv fn find_layer_body_lbrace(
+    ctx: FmtCtx,
+    services: Vec<blood.SurfaceTyId>,
+    needs_row: Option<Vec<blood.SurfaceTyId>>,
+    fails_row: blood.FailsRow,
+    item_hi: u32,
+) -> blood.TextSpan {
+    let after: u32 = if services.len() > 0u64 {
+        ctx.tree.types[services[services.len() - 1u64].index()].span.hi
+    } else { 0u32 }
+    if needs_row is Option.Some(nr) {
+        let nb = ctx.find_punct_in(after, item_hi, blood.Punct.LBrace)
+        if nb is Option.Some(s) {
+            let nend = match ctx.find_punct_in(s.hi, item_hi, blood.Punct.RBrace) {
+                Option.Some(e) => e.hi,
+                Option.None => s.hi,
+            }
+            after = nend
+        }
+        let _ = nr
+    }
+    let has_fails_braces = match fails_row {
+        blood.FailsRow.Declared { .. } => true,
+        blood.FailsRow.Forwarded { errors } => errors.len() > 0u64,
+        blood.FailsRow.None => false,
+    }
+    if has_fails_braces {
+        let fb = ctx.find_punct_in(after, item_hi, blood.Punct.LBrace)
+        if fb is Option.Some(s) {
+            let fend = match ctx.find_punct_in(s.hi, item_hi, blood.Punct.RBrace) {
+                Option.Some(e) => e.hi,
+                Option.None => s.hi,
+            }
+            after = fend
+        }
+    }
+    ctx.find_punct_in(after, item_hi, blood.Punct.LBrace) ?? blood.TextSpan { lo: after, hi: after }
+}
+
+priv fn is_legacy_layer_bundle(ctx: FmtCtx, head_lo: u32, name_lo: u32) -> bool {
+    let i = ctx.token_index_at_or_after(head_lo)
+    while i < ctx.tokens.len() && ctx.tokens[i].span.lo < name_lo {
+        if ctx.tokens[i].kind is blood.Tok.Context { k: blood.ContextWord.Layer } {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn item_is_compact(_src: str, item: blood.SurfaceItem) -> bool {
+    item.kind is blood.SurfaceItemKind.Const
+    | blood.SurfaceItemKind.Alias
+    | blood.SurfaceItemKind.Bundle
+    | blood.SurfaceItemKind.DerivedImpl
+    | blood.SurfaceItemKind.Sig
+}
+
+priv fn next_top_lo(tree: blood.Surface, scope_idx: u64, item_idx: u64, fallback: u32) -> u32 {
+    let lo = fallback
+    if scope_idx < tree.scopes.len() && tree.scopes[scope_idx].span.lo < lo {
+        lo = tree.scopes[scope_idx].span.lo
+    }
+    if item_idx < tree.items.len() && tree.items[item_idx].span.lo < lo {
+        lo = tree.items[item_idx].span.lo
+    }
+    lo
+}
+
+priv fn emit_top_sep(
+    mut ctx: FmtCtx,
+    emitted_any: bool,
+    prev_hi: u32,
+    target_lo: u32,
+    want_blank: bool,
+    lead: LeadingComments,
+    mut parts: Vec<dprint.blood.doc.DocId>,
+) {
+    if lead.has_any {
+        if emitted_any {
+            if ctx.lines.has_blank_line_between(prev_hi, target_lo) || want_blank {
+                parts.push(ctx.arena.blank_line())
+            } else {
+                parts.push(ctx.arena.hard_line())
+            }
+        }
+        // note: `take_leading_comments` already handled internal blank lines between comments;
+        // drop a redundant leading BlankLine if we already emitted one above
+        let start_i: u64 = if emitted_any && lead.docs.len() > 0u64
+            && (ctx.arena.nodes[lead.docs[0u64].raw.to_u64()] is dprint.blood.doc.DocNode.BlankLine) {
+            1u64
+        } else { 0u64 }
+        for i in start_i..lead.docs.len() {
+            parts.push(lead.docs[i])
+        }
+        if !lead.ends_with_doc && ctx.lines.has_blank_line_between(lead.last_hi, target_lo) {
+            parts.push(ctx.arena.blank_line())
+        } else {
+            parts.push(ctx.arena.hard_line())
+        }
+    } else if emitted_any {
+        if want_blank || ctx.lines.has_blank_line_between(prev_hi, target_lo) {
+            parts.push(ctx.arena.blank_line())
+        } else {
+            parts.push(ctx.arena.hard_line())
+        }
+    }
+}
+
+priv fn emit_eof_comments(
+    mut ctx: FmtCtx,
+    prev_hi: u32,
+    emitted_any: bool,
+    mut parts: Vec<dprint.blood.doc.DocId>,
+) {
+    let eof = ctx.leading_comments(ctx.lines.len + 1u32, prev_hi, emitted_any)
+    if !eof.has_any { return }
+    if emitted_any {
+        let already_blank = eof.docs.len() > 0u64
+            && (ctx.arena.nodes[eof.docs[0u64].raw.to_u64()] is dprint.blood.doc.DocNode.BlankLine)
+        if !already_blank {
+            parts.push(ctx.arena.hard_line())
+        }
+    }
+    for d in eof.docs { parts.push(d) }
+}

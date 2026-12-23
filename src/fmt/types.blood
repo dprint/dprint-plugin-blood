@@ -1,0 +1,310 @@
+/// Formatter for Blood surface types (`SurfaceType` / `SurfaceTypeKind`).
+namespace dprint.blood.fmt
+
+/// Format a `SurfaceTypeId`, restoring any surrounding parentheses recorded in `type_parens`.
+pub fn fmt_type(mut ctx: FmtCtx, id: blood.SurfaceTyId) -> dprint.blood.doc.DocId {
+    let raw_id = id.index().to_u32()
+    let parens = ctx.tree.notes.type_parens.lookup(raw_id)
+    match parens {
+        Option.Some(ps) if ps.len() > 0u64 => fmt_type_parens(mut ctx, id, ps, ps.len() - 1u64),
+        _ => fmt_type_inner(mut ctx, id),
+    }
+}
+
+priv fn fmt_type_parens(
+    mut ctx: FmtCtx,
+    id: blood.SurfaceTyId,
+    ps: Vec<blood.TextSpan>,
+    depth: u64,
+) -> dprint.blood.doc.DocId {
+    let sp = ps[depth]
+    let open = ctx.arena.text("(")
+    let close = ctx.arena.text(")")
+    let inner = if depth > 0u64 {
+        fmt_type_parens(mut ctx, id, ps, depth - 1u64)
+    } else {
+        fmt_type_inner(mut ctx, id)
+    }
+    let has_inner_comments = ctx.trivia.has_before(sp.hi)
+    if !has_inner_comments {
+        return ctx.arena.triple(open, inner, close)
+    }
+    let lead = ctx.leading_comments(sp.hi, sp.lo + 1u32, false)
+    let parts: Vec<dprint.blood.doc.DocId> = [open, inner]
+    if lead.has_any {
+        parts.push(ctx.arena.hard_line())
+        for d in lead.docs { parts.push(d) }
+    }
+    parts.push(close)
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_type_inner(mut ctx: FmtCtx, id: blood.SurfaceTyId) -> dprint.blood.doc.DocId {
+    let ty = ctx.tree.types[id.index()].clone()
+    let sp = ty.span
+    match ty.kind {
+        blood.SurfaceTypeKind.Unit => ctx.arena.text("()"),
+        blood.SurfaceTypeKind.Path { name, args } => {
+            let head = ctx.path_doc(name, sp)
+            if args.len() == 0u64 {
+                head
+            } else {
+                let targs = fmt_type_args(mut ctx, args, sp.lo, sp.hi)
+                ctx.arena.pair(head, targs)
+            }
+        },
+        blood.SurfaceTypeKind.Slice { elem } => {
+            let open = ctx.arena.text("[")
+            let inner = fmt_type(mut ctx, elem)
+            let close = ctx.arena.text("]")
+            ctx.arena.triple(open, inner, close)
+        },
+        blood.SurfaceTypeKind.Buf { elem } => {
+            let open = ctx.arena.text("buf<")
+            let inner = fmt_type(mut ctx, elem)
+            let close = ctx.arena.text(">")
+            ctx.arena.triple(open, inner, close)
+        },
+        blood.SurfaceTypeKind.Array { elem, len } => {
+            let open = ctx.arena.text("[")
+            let inner = fmt_type(mut ctx, elem)
+            let tail = ctx.arena.text_owned("; ${len}]")
+            ctx.arena.triple(open, inner, tail)
+        },
+        blood.SurfaceTypeKind.Tuple { items } => {
+            fmt_type_tuple(mut ctx, items, sp)
+        },
+        blood.SurfaceTypeKind.Fn { params, ret } => {
+            let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("fn")]
+            parts.push(fmt_type_arg_list(mut ctx, "(", ")", params, sp))
+            if ret is Option.Some(r) {
+                parts.push(ctx.arena.text(" -> "))
+                parts.push(fmt_type(mut ctx, r))
+            }
+            ctx.arena.concat(parts)
+        },
+        blood.SurfaceTypeKind.Closure { params, ret, forwards_fails, from_clause } => {
+            fmt_closure_type(
+                mut ctx,
+                id.index().to_u32(),
+                params,
+                ret,
+                forwards_fails,
+                from_clause,
+                sp,
+            )
+        },
+        blood.SurfaceTypeKind.Simd { lane, width } => {
+            let lane_str = blood.codec.scalar_row(lane).spell
+            ctx.arena.text_owned("simd<${lane_str}, ${width}>")
+        },
+        blood.SurfaceTypeKind.View { elem } => {
+            // never break between `view` and `elem`
+            let kw = ctx.arena.text("view ")
+            let inner = fmt_type(mut ctx, elem)
+            ctx.arena.pair(kw, inner)
+        },
+        blood.SurfaceTypeKind.Splice { expr } => {
+            fmt_splice_expr(mut ctx, expr, sp)
+        },
+        blood.SurfaceTypeKind.Any { ty: inner } => {
+            let kw = ctx.arena.text("dyn ")
+            let inner_doc = fmt_type(mut ctx, inner)
+            ctx.arena.pair(kw, inner_doc)
+        },
+    }
+}
+
+/// Format `<T, U>` type argument list without breaking before `<`.
+pub fn fmt_type_args(
+    mut ctx: FmtCtx,
+    args: Vec<blood.SurfaceTyId>,
+    lo: u32,
+    hi: u32,
+) -> dprint.blood.doc.DocId {
+    if args.len() == 0u64 { return dprint.blood.doc.EMPTY_DOC }
+    let open_hi = match ctx.find_punct_in(lo, hi, blood.Punct.Lt) {
+        Option.Some(s) => s.hi,
+        Option.None => lo,
+    }
+    let close_lo = if hi > 0u32 { hi - 1u32 } else { hi }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(args.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(args.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(args.len())
+    let prev_end = open_hi
+    for i in 0..args.len() {
+        let a = args[i]
+        let asp = ctx.tree.types[a.index()].span
+        let lead = ctx.leading_comments(asp.lo, prev_end, i > 0u64)
+        let doc = fmt_type(mut ctx, a)
+        let next_limit = if i + 1u64 < args.len() {
+            ctx.tree.types[args[i + 1u64].index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(asp.hi, next_limit)
+        entries.push(ListEntry { doc, lo: asp.lo, hi: asp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = asp.hi
+    }
+    let force_break = slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    ctx.finish_comma_list(
+        "<",
+        ">",
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        false,
+        force_break,
+        false,
+        false,
+    )
+}
+
+priv fn fmt_type_tuple(
+    mut ctx: FmtCtx,
+    items: Vec<blood.SurfaceTyId>,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let open_hi = sp.lo + 1u32
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+    let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(items.len())
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(items.len())
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(items.len())
+    let prev_end = open_hi
+    for i in 0..items.len() {
+        let t = items[i]
+        let tsp = ctx.tree.types[t.index()].span
+        let lead = ctx.leading_comments(tsp.lo, prev_end, i > 0u64)
+        let doc = fmt_type(mut ctx, t)
+        let next_limit = if i + 1u64 < items.len() {
+            ctx.tree.types[items[i + 1u64].index()].span.lo
+        } else { close_lo }
+        let trail = ctx.trailing_comment(tsp.hi, next_limit)
+        entries.push(ListEntry { doc, lo: tsp.lo, hi: tsp.hi })
+        leads.push(move lead)
+        trails.push(trail)
+        prev_end = tsp.hi
+    }
+    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    // 1-element tuple types `(T,)` always keep their trailing comma
+    let req_comma = items.len() == 1u64
+    ctx.finish_comma_list(
+        "(",
+        ")",
+        open_hi,
+        close_lo,
+        entries,
+        leads,
+        trails,
+        false,
+        force_break,
+        req_comma,
+        true,
+    )
+}
+
+priv fn fmt_type_arg_list(
+    mut ctx: FmtCtx,
+    open_str: str,
+    close_str: str,
+    params: Vec<blood.SurfaceTypeArg>,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    if params.len() == 0u64 {
+        return ctx.arena.text_owned("${open_str}${close_str}")
+    }
+    let parts: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(
+        params.len() * 2u64 + 2u64,
+    )
+    parts.push(ctx.arena.text(open_str))
+    for i in 0..params.len() {
+        if i > 0u64 { parts.push(ctx.arena.text(", ")) }
+        let p = params[i]
+        let b = ctx.binder_doc(p.binder)
+        let t = fmt_type(mut ctx, p.ty)
+        parts.push(ctx.arena.pair(b, t))
+    }
+    parts.push(ctx.arena.text(close_str))
+    let _ = sp
+    ctx.arena.concat(parts)
+}
+
+priv fn fmt_closure_type(
+    mut ctx: FmtCtx,
+    raw_id: u32,
+    params: Vec<blood.SurfaceTypeArg>,
+    ret: Option<blood.SurfaceTyId>,
+    forwards_fails: bool,
+    from_clause: Option<Vec<str>>,
+    sp: blood.TextSpan,
+) -> dprint.blood.doc.DocId {
+    let style = ctx.tree.notes.closure_type_styles.lookup(raw_id) ?? blood.ClosureTypeStyle.Pipe
+    let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    match style {
+        blood.ClosureTypeStyle.BareArrow => {
+            if params.len() == 1u64 {
+                parts.push(ctx.binder_doc(params[0u64].binder))
+                parts.push(fmt_type(mut ctx, params[0u64].ty))
+            } else {
+                parts.push(fmt_type_arg_list(mut ctx, "(", ")", params, sp))
+            }
+            if ret is Option.Some(r) {
+                parts.push(ctx.arena.text(" -> "))
+                parts.push(fmt_type(mut ctx, r))
+            }
+        },
+        blood.ClosureTypeStyle.ParenArrow => {
+            parts.push(fmt_type_arg_list(mut ctx, "(", ")", params, sp))
+            if ret is Option.Some(r) {
+                parts.push(ctx.arena.text(" -> "))
+                parts.push(fmt_type(mut ctx, r))
+            }
+        },
+        blood.ClosureTypeStyle.ParenFatArrow => {
+            parts.push(fmt_type_arg_list(mut ctx, "(", ")", params, sp))
+            if ret is Option.Some(r) {
+                parts.push(ctx.arena.text(" => "))
+                parts.push(fmt_type(mut ctx, r))
+            }
+        },
+        blood.ClosureTypeStyle.Pipe => {
+            if params.len() == 0u64 {
+                parts.push(ctx.arena.text("||"))
+            } else {
+                parts.push(fmt_type_arg_list(mut ctx, "|", "|", params, sp))
+            }
+            if ret is Option.Some(r) {
+                parts.push(ctx.arena.text(" -> "))
+                parts.push(fmt_type(mut ctx, r))
+            }
+        },
+    }
+    if from_clause is Option.Some(names) {
+        parts.push(ctx.arena.text(" from "))
+        parts.push(fmt_ident_brace_list(mut ctx, names))
+    }
+    if forwards_fails {
+        parts.push(ctx.arena.text(" fails E"))
+    }
+    ctx.arena.concat(parts)
+}
+
+/// Format `{ a, b }` or `{}` for `from { ... }` clauses.
+pub fn fmt_ident_brace_list(mut ctx: FmtCtx, names: Vec<str>) -> dprint.blood.doc.DocId {
+    if names.len() == 0u64 {
+        return ctx.arena.text("{}")
+    }
+    let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("{ ")]
+    for i in 0..names.len() {
+        if i > 0u64 { parts.push(ctx.arena.text(", ")) }
+        parts.push(ctx.arena.text(names[i]))
+    }
+    parts.push(ctx.arena.text(" }"))
+    ctx.arena.concat(parts)
+}

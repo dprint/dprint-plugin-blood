@@ -1,0 +1,35 @@
+== all pattern constructs ==
+pub fn patterns(v: Value) -> i64 {
+    match v {
+        _ => 0,
+        -1 => 1,
+        'a' | 'b' => 2,
+        "hi" => 3,
+        (x,) => x,
+        (a, (b, _)) => a + b,
+        .None => 4,
+        .Some(x) => x,
+        Option.Some(Self.Unit) => 5,
+        Point { x, y: 0, .. } => x,
+        Node { .. } => 6,
+        .A | .B | .C => 7,
+    }
+}
+
+[expect]
+pub fn patterns(v: Value) -> i64 {
+    match v {
+        _ => 0,
+        -1 => 1,
+        'a' | 'b' => 2,
+        "hi" => 3,
+        (x,) => x,
+        (a, (b, _)) => a + b,
+        .None => 4,
+        .Some(x) => x,
+        Option.Some(Self.Unit) => 5,
+        Point { x, y: 0, .. } => x,
+        Node { .. } => 6,
+        .A | .B | .C => 7,
+    }
+}

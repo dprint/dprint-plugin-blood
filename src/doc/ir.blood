@@ -1,0 +1,221 @@
+/// Flat-arena Wadler-Lindig / Prettier-style document IR.
+/// Nodes and concat child lists live in contiguous vectors so formatting
+/// constructs zero recursive heap trees and runs safely on Wasm's stack.
+namespace dprint.blood.doc
+
+/// Index into `DocArena.nodes`.
+@derive(Eq, Copy)
+pub struct DocId {
+    pub raw: u32,
+}
+
+/// Sentinel empty document handle (always stored at index 0 of every arena).
+pub const EMPTY_DOC: DocId = DocId { raw: 0u32 }
+
+/// One node in the document arena.
+pub enum DocNode {
+    Empty,
+    /// Single-line atomic text (contains no newlines).
+    Text { text: str },
+    /// Multi-line verbatim text (block strings, `dprint-ignore` spans);
+    /// continuation lines emit no automatic indentation.
+    Verbatim { text: str },
+    /// Single space when flat; newline + current indent when broken.
+    Line,
+    /// Empty string when flat; newline + current indent when broken.
+    SoftLine,
+    /// Always emits newline + current indent and forces enclosing groups to break.
+    HardLine,
+    /// Always emits an empty blank line followed by current indent; forces break.
+    BlankLine,
+    /// Forces enclosing groups to break without emitting characters.
+    BreakParent,
+    /// Flushes any buffered line suffixes at this point.
+    LineSuffixBoundary,
+    /// Slice `arena.children[start .. start + len]` concatenated in order.
+    Concat { start: u32, len: u32 },
+    /// Increases indentation by one level for `body`.
+    Indent { body: DocId },
+    /// Decreases indentation by one level (clamped at 0) for `body`.
+    Dedent { body: DocId },
+    /// Prints `body` flat if it fits within `line_width` and contains no hard breaks.
+    Group { body: DocId, should_break: bool },
+    /// Forces `body` to render in flat mode (used inside string interpolation `${...}` holes).
+    ForceFlat { body: DocId },
+    /// Selects `broken` in break mode and `flat` in flat mode.
+    IfBreak { broken: DocId, flat: DocId },
+    /// Defers `body` (typically a trailing `//` comment) until just before the next line break.
+    LineSuffix { body: DocId },
+    /// Fill layout: packs `item0, sep0, item1, sep1, ...` greedily onto lines.
+    /// `start`/`len` index `arena.children` with alternating `(item, sep, item, ...)`.
+    Fill { start: u32, len: u32 },
+}
+
+/// Arena storing all `DocNode`s and flattened child slices for a single format pass.
+pub struct DocArena {
+    pub nodes: Vec<DocNode>,
+    pub children: Vec<DocId>,
+}
+
+pub fn DocArena.new() -> DocArena {
+    let nodes: Vec<DocNode> = [DocNode.Empty]
+    DocArena { nodes, children: Vec.new<DocId>() }
+}
+
+pub fn DocArena.with_capacity(node_cap: u64) -> DocArena {
+    let nodes = Vec.with_capacity<DocNode>(if node_cap < 16u64 { 16u64 } else { node_cap })
+    nodes.push(DocNode.Empty)
+    DocArena { nodes, children: Vec.with_capacity<DocId>(node_cap) }
+}
+
+pub fn DocArena.push(mut a: DocArena, move node: DocNode) -> DocId {
+    let id = DocId { raw: a.nodes.len().to_u32() }
+    a.nodes.push(move node)
+    id
+}
+
+pub fn DocArena.empty(_a: DocArena) -> DocId { EMPTY_DOC }
+
+pub fn DocArena.text(mut a: DocArena, text: str) -> DocId {
+    if text.len == 0u64 { return EMPTY_DOC }
+    a.push(DocNode.Text { text: text.clone() })
+}
+
+pub fn DocArena.text_owned(mut a: DocArena, move text: str) -> DocId {
+    if text.len == 0u64 { return EMPTY_DOC }
+    a.push(DocNode.Text { text: move text })
+}
+
+pub fn DocArena.verbatim(mut a: DocArena, text: str) -> DocId {
+    if text.len == 0u64 { return EMPTY_DOC }
+    a.push(DocNode.Verbatim { text: text.clone() })
+}
+
+pub fn DocArena.line(mut a: DocArena) -> DocId { a.push(DocNode.Line) }
+
+pub fn DocArena.soft_line(mut a: DocArena) -> DocId { a.push(DocNode.SoftLine) }
+
+pub fn DocArena.hard_line(mut a: DocArena) -> DocId { a.push(DocNode.HardLine) }
+
+pub fn DocArena.blank_line(mut a: DocArena) -> DocId { a.push(DocNode.BlankLine) }
+
+pub fn DocArena.break_parent(mut a: DocArena) -> DocId { a.push(DocNode.BreakParent) }
+
+pub fn DocArena.line_suffix_boundary(mut a: DocArena) -> DocId {
+    a.push(DocNode.LineSuffixBoundary)
+}
+
+pub fn DocArena.indent(mut a: DocArena, body: DocId) -> DocId {
+    if body.raw == 0u32 { return EMPTY_DOC }
+    a.push(DocNode.Indent { body })
+}
+
+pub fn DocArena.dedent(mut a: DocArena, body: DocId) -> DocId {
+    if body.raw == 0u32 { return EMPTY_DOC }
+    a.push(DocNode.Dedent { body })
+}
+
+pub fn DocArena.group(mut a: DocArena, body: DocId) -> DocId {
+    if body.raw == 0u32 { return EMPTY_DOC }
+    a.push(DocNode.Group { body, should_break: false })
+}
+
+pub fn DocArena.group_broken(mut a: DocArena, body: DocId) -> DocId {
+    if body.raw == 0u32 { return EMPTY_DOC }
+    a.push(DocNode.Group { body, should_break: true })
+}
+
+pub fn DocArena.group_with(mut a: DocArena, body: DocId, should_break: bool) -> DocId {
+    if body.raw == 0u32 { return EMPTY_DOC }
+    a.push(DocNode.Group { body, should_break })
+}
+
+pub fn DocArena.force_flat(mut a: DocArena, body: DocId) -> DocId {
+    if body.raw == 0u32 { return EMPTY_DOC }
+    a.push(DocNode.ForceFlat { body })
+}
+
+pub fn DocArena.if_break(mut a: DocArena, broken: DocId, flat: DocId) -> DocId {
+    if broken.raw == 0u32 && flat.raw == 0u32 { return EMPTY_DOC }
+    a.push(DocNode.IfBreak { broken, flat })
+}
+
+pub fn DocArena.line_suffix(mut a: DocArena, body: DocId) -> DocId {
+    if body.raw == 0u32 { return EMPTY_DOC }
+    a.push(DocNode.LineSuffix { body })
+}
+
+pub fn DocArena.concat(mut a: DocArena, items: Vec<DocId>) -> DocId {
+    let start = a.children.len().to_u32()
+    let count: u32 = 0u32
+    let last_id = EMPTY_DOC
+    for item in items {
+        if item.raw != 0u32 {
+            a.children.push(item)
+            last_id = item
+            count = count + 1u32
+        }
+    }
+    if count == 0u32 { return EMPTY_DOC }
+    if count == 1u32 {
+        let _ = a.children.pop() ?? EMPTY_DOC
+        return last_id
+    }
+    a.push(DocNode.Concat { start, len: count })
+}
+
+pub fn DocArena.pair(mut a: DocArena, x: DocId, y: DocId) -> DocId {
+    if x.raw == 0u32 { return y }
+    if y.raw == 0u32 { return x }
+    let start = a.children.len().to_u32()
+    a.children.push(x)
+    a.children.push(y)
+    a.push(DocNode.Concat { start, len: 2u32 })
+}
+
+pub fn DocArena.triple(mut a: DocArena, x: DocId, y: DocId, z: DocId) -> DocId {
+    let start = a.children.len().to_u32()
+    let count: u32 = 0u32
+    let last_id = EMPTY_DOC
+    if x.raw != 0u32 {
+        a.children.push(x)
+        last_id = x
+        count = count + 1u32
+    }
+    if y.raw != 0u32 {
+        a.children.push(y)
+        last_id = y
+        count = count + 1u32
+    }
+    if z.raw != 0u32 {
+        a.children.push(z)
+        last_id = z
+        count = count + 1u32
+    }
+    if count == 0u32 { return EMPTY_DOC }
+    if count == 1u32 {
+        let _ = a.children.pop() ?? EMPTY_DOC
+        return last_id
+    }
+    a.push(DocNode.Concat { start, len: count })
+}
+
+pub fn DocArena.fill(mut a: DocArena, parts: Vec<DocId>) -> DocId {
+    if parts.len() == 0u64 { return EMPTY_DOC }
+    let start = a.children.len().to_u32()
+    for part in parts {
+        a.children.push(part)
+    }
+    a.push(DocNode.Fill { start, len: parts.len().to_u32() })
+}
+
+pub fn DocArena.join(mut a: DocArena, items: Vec<DocId>, sep: DocId) -> DocId {
+    if items.len() == 0u64 { return EMPTY_DOC }
+    if items.len() == 1u64 { return items[0u64] }
+    let out: Vec<DocId> = Vec.with_capacity<DocId>(items.len() * 2u64 - 1u64)
+    for i in 0..items.len() {
+        if i > 0u64 { out.push(sep) }
+        out.push(items[i])
+    }
+    a.concat(out)
+}

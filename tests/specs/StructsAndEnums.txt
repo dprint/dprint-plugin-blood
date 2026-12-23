@@ -1,0 +1,49 @@
+== structs: empty, single-line, multi-line, defaults, attributes, linear ==
+pub struct Empty {}
+
+@derive(Copy, Eq)
+pub struct Point { pub x: f64, pub y: f64 }
+
+pub linear struct Handle<T: ?Discard = u64> {
+    @align(8)
+    priv raw: T,
+    pub active: bool = true
+}
+
+[expect]
+pub struct Empty {}
+
+@derive(Copy, Eq)
+pub struct Point { pub x: f64, pub y: f64 }
+
+pub linear struct Handle<T: ?Discard = u64> {
+    @align(8)
+    priv raw: T,
+    pub active: bool = true,
+}
+
+== enums: unit, tuple, braced variants, linear, visibility, attributes ==
+pub enum Door { Open, Closed, Locked }
+
+pub linear enum Message<T = str> {
+    Ping,
+    @cold
+    priv Raw(u64, [u8]),
+    Data {
+        pub payload: T,
+        retries: u32 = 0
+    }
+}
+
+[expect]
+pub enum Door { Open, Closed, Locked }
+
+pub linear enum Message<T = str> {
+    Ping,
+    @cold
+    priv Raw(u64, [u8]),
+    Data {
+        pub payload: T,
+        retries: u32 = 0,
+    },
+}

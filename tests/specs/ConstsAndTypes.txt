@@ -1,0 +1,73 @@
+== consts and type aliases with refinement ==
+pub const MAX_SIZE: u64 = 65_536;
+priv const ZERO: u8 = 0u8;
+
+pub type Ascii = u8 where self < 128;
+pub type Pair = (u64, str);
+
+[expect]
+pub const MAX_SIZE: u64 = 65_536
+priv const ZERO: u8 = 0u8
+
+pub type Ascii = u8 where self < 128
+pub type Pair = (u64, str)
+
+== all type forms ==
+pub fn types_showcase(
+    unit: (),
+    nested: Vec<Option<std.bytes.Span>>,
+    slice: [u8],
+    arr: [u32; 4],
+    buffer: buf<f32>,
+    vec4: simd<f32, 4>,
+    single_tup: (i64,),
+    pair: (i64, bool),
+    grouped: (u64),
+    borrowed: view str,
+    trait_obj: dyn Show,
+    fn_ptr: fn(u64, mut [u8]) -> bool,
+) -> () {
+    ()
+}
+
+[expect]
+pub fn types_showcase(
+    unit: (),
+    nested: Vec<Option<std.bytes.Span>>,
+    slice: [u8],
+    arr: [u32; 4],
+    buffer: buf<f32>,
+    vec4: simd<f32, 4>,
+    single_tup: (i64,),
+    pair: (i64, bool),
+    grouped: (u64),
+    borrowed: view str,
+    trait_obj: dyn Show,
+    fn_ptr: fn(u64, mut [u8]) -> bool,
+) -> () {
+    ()
+}
+
+== closure type syntax forms ==
+pub fn closure_types(
+    a: i64 -> bool,
+    b: () -> u64,
+    c: (i64, mut Vec<u8>, move str) -> bool from { a } fails E,
+    d: (i64) => i64,
+    e: |i64, u64| -> bool,
+    f: || -> u64,
+) {
+    ()
+}
+
+[expect]
+pub fn closure_types(
+    a: i64 -> bool,
+    b: () -> u64,
+    c: (i64, mut Vec<u8>, move str) -> bool from { a } fails E,
+    d: (i64) => i64,
+    e: |i64, u64| -> bool,
+    f: || -> u64,
+) {
+    ()
+}
