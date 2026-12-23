@@ -1,0 +1,95 @@
+~~ bracePosition: nextLine ~~
+== declarations and control flow put opening brace on next line ==
+pub struct Point {
+    pub x: i64,
+    pub y: i64,
+}
+
+pub struct Empty {}
+
+pub enum Color { Red, Green }
+
+pub fn compute(x: i64) -> i64 {
+    if x > 0 {
+        x
+    } else {
+        0
+    }
+}
+
+pub fn empty() {}
+
+[expect]
+pub struct Point
+{
+    pub x: i64,
+    pub y: i64,
+}
+
+pub struct Empty {}
+
+pub enum Color
+{
+    Red,
+    Green,
+}
+
+pub fn compute(x: i64) -> i64
+{
+    if x > 0
+    {
+        x
+    } else
+    {
+        0
+    }
+}
+
+pub fn empty() {}
+
+== match, try/catch, loops, and traits ==
+pub trait Show {
+    fn show(x: i64) -> str
+}
+
+pub fn run(xs: [i64]) -> i64 {
+    for x in xs {
+        match x {
+            0 => continue,
+            _ => break x,
+        }
+    } else {
+        try {
+            1
+        } catch {
+            _ => 0,
+        }
+    }
+}
+
+[expect]
+pub trait Show
+{
+    fn show(x: i64) -> str
+}
+
+pub fn run(xs: [i64]) -> i64
+{
+    for x in xs
+    {
+        match x
+        {
+            0 => continue,
+            _ => break x,
+        }
+    } else
+    {
+        try
+        {
+            1
+        } catch
+        {
+            _ => 0,
+        }
+    }
+}

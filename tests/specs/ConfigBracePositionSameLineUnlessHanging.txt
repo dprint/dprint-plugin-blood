@@ -1,0 +1,52 @@
+~~ bracePosition: sameLineUnlessHanging, lineWidth: 50 ~~
+== same line when header fits, next line when header hangs ==
+pub fn short(a: i64) -> i64 {
+    a + 1
+}
+
+pub fn hanging(
+    first: i64,
+    second: i64,
+) -> i64 {
+    first + second
+}
+
+pub fn check(alpha: bool, beta: bool, gamma: bool) -> i64 {
+    if alpha && beta {
+        1
+    } else if alpha && beta && gamma && alpha && beta {
+        2
+    } else {
+        3
+    }
+}
+
+[expect]
+pub fn short(a: i64) -> i64 {
+    a + 1
+}
+
+pub fn hanging(
+    first: i64,
+    second: i64,
+) -> i64
+{
+    first + second
+}
+
+pub fn check(
+    alpha: bool,
+    beta: bool,
+    gamma: bool,
+) -> i64
+{
+    if alpha && beta {
+        1
+    } else if alpha && beta && gamma && alpha
+        && beta
+    {
+        2
+    } else {
+        3
+    }
+}

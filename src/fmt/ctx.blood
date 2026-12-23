@@ -167,6 +167,33 @@ pub fn FmtCtx.binder_doc(mut ctx: FmtCtx, b: blood.Binder) -> dprint.blood.doc.D
     }
 }
 
+/// Whether `bracePosition: "nextLine"` forces braced declaration/control bodies to break multi-line.
+pub fn FmtCtx.force_brace_multiline(ctx: FmtCtx) -> bool {
+    !ctx.flat_only && (ctx.config.brace_position is BracePosition.NextLine)
+}
+
+/// Combine a declaration or control-flow `header` with a braced `body`, honoring `config.brace_position`.
+/// Bare empty `{}` bodies stay on the same line.
+pub fn FmtCtx.attach_brace(
+    mut ctx: FmtCtx,
+    header: dprint.blood.doc.DocId,
+    body: dprint.blood.doc.DocId,
+    is_empty_brace: bool,
+) -> dprint.blood.doc.DocId {
+    if ctx.flat_only || is_empty_brace {
+        return ctx.arena.triple(header, ctx.arena.text(" "), body)
+    }
+    match ctx.config.brace_position {
+        BracePosition.SameLine => ctx.arena.triple(header, ctx.arena.text(" "), body),
+        BracePosition.NextLine => ctx.arena.triple(header, ctx.arena.hard_line(), body),
+        BracePosition.SameLineUnlessHanging => {
+            let sep = ctx.arena.if_break(ctx.arena.hard_line(), ctx.arena.text(" "))
+            let head_with_sep = ctx.arena.group(ctx.arena.pair(header, sep))
+            ctx.arena.pair(head_with_sep, body)
+        },
+    }
+}
+
 /// Trailing comma doc honoring `config.trailing_commas` (and `required` for 1-element tuples).
 pub fn FmtCtx.trailing_comma_doc(mut ctx: FmtCtx, required: bool) -> dprint.blood.doc.DocId {
     if required {

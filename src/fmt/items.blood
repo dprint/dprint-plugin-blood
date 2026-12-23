@@ -188,26 +188,25 @@ pub fn fmt_item(
 
     match item.kind.clone() {
         blood.SurfaceItemKind.Fn { generics, params, ret, needs_row, fails_row, body } => {
-            parts.push(
-                fmt_fn_header(
-                    mut ctx,
-                    vis,
-                    item.name,
-                    item.name_span,
-                    generics,
-                    params,
-                    ret,
-                    item.from_clause,
-                    item.from_braced,
-                    needs_row,
-                    fails_row,
-                    item.contracts,
-                    item.extern_binding,
-                    item.span,
-                ),
+            let header = fmt_fn_header(
+                mut ctx,
+                vis,
+                item.name,
+                item.name_span,
+                generics,
+                params,
+                ret,
+                item.from_clause,
+                item.from_braced,
+                needs_row,
+                fails_row,
+                item.contracts,
+                item.extern_binding,
+                item.span,
             )
-            parts.push(ctx.arena.text(" "))
-            parts.push(fmt_block(mut ctx, body, false))
+            let is_empty = is_empty_block_expr(ctx, body)
+            let body_doc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
+            parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
         blood.SurfaceItemKind.Sig { generics, params, ret, needs_row, fails_row } => {
             parts.push(
@@ -237,32 +236,54 @@ pub fn fmt_item(
             }
         },
         blood.SurfaceItemKind.Struct { fields } => {
-            parts.push(vis)
-            parts.push(own)
-            parts.push(ctx.arena.text("struct "))
-            parts.push(ctx.path_doc(item.name, item.name_span))
-            parts.push(fmt_generics(mut ctx, item.generics, item.name_span.hi, item.span.hi))
-            parts.push(ctx.arena.text(" "))
+            let hparts: Vec<dprint.blood.doc.DocId> = [
+                vis,
+                own,
+                ctx.arena.text("struct "),
+                ctx.path_doc(item.name, item.name_span),
+                fmt_generics(mut ctx, item.generics, item.name_span.hi, item.span.hi),
+            ]
+            let header = ctx.arena.concat(hparts)
             let open = ctx.find_punct_in(
                 item.name_span.hi,
                 item.span.hi,
                 blood.Punct.LBrace,
             ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
-            parts.push(fmt_struct_fields(mut ctx, fields, open.hi, item.span.hi - 1u32))
+            let close_lo = item.span.hi - 1u32
+            let is_empty = fields.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let body_doc = fmt_struct_fields(
+                mut ctx,
+                fields,
+                open.hi,
+                close_lo,
+                ctx.force_brace_multiline(),
+            )
+            parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
         blood.SurfaceItemKind.Enum { variants } => {
-            parts.push(vis)
-            parts.push(own)
-            parts.push(ctx.arena.text("enum "))
-            parts.push(ctx.path_doc(item.name, item.name_span))
-            parts.push(fmt_generics(mut ctx, item.generics, item.name_span.hi, item.span.hi))
-            parts.push(ctx.arena.text(" "))
+            let hparts: Vec<dprint.blood.doc.DocId> = [
+                vis,
+                own,
+                ctx.arena.text("enum "),
+                ctx.path_doc(item.name, item.name_span),
+                fmt_generics(mut ctx, item.generics, item.name_span.hi, item.span.hi),
+            ]
+            let header = ctx.arena.concat(hparts)
             let open = ctx.find_punct_in(
                 item.name_span.hi,
                 item.span.hi,
                 blood.Punct.LBrace,
             ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
-            parts.push(fmt_enum_variants(mut ctx, variants, open.hi, item.span.hi - 1u32))
+            let close_lo = item.span.hi - 1u32
+            let is_empty = variants.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let body_doc = fmt_enum_variants(
+                mut ctx,
+                variants,
+                open.hi,
+                close_lo,
+                ctx.force_brace_multiline(),
+            )
+            parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
         blood.SurfaceItemKind.Const { ty, value } => {
             parts.push(vis)
@@ -274,8 +295,10 @@ pub fn fmt_item(
             parts.push(fmt_expr(mut ctx, value))
         },
         blood.SurfaceItemKind.Test { params, body, is_prop, guard } => {
-            parts.push(if is_prop { ctx.arena.text("prop ") } else { ctx.arena.text("test ") })
-            parts.push(ctx.arena.text_owned(ctx.slice(item.name_span.lo, item.name_span.hi)))
+            let hparts: Vec<dprint.blood.doc.DocId> = [
+                if is_prop { ctx.arena.text("prop ") } else { ctx.arena.text("test ") },
+                ctx.arena.text_owned(ctx.slice(item.name_span.lo, item.name_span.hi)),
+            ]
             if params.len() > 0u64 {
                 let open = ctx.find_punct_in(
                     item.name_span.hi,
@@ -290,13 +313,13 @@ pub fn fmt_item(
                     lo: ctx.tree.exprs[body.index()].span.lo,
                     hi: ctx.tree.exprs[body.index()].span.lo,
                 }
-                parts.push(fmt_param_list(mut ctx, params, open.hi, close.lo, Option.None))
+                hparts.push(fmt_param_list(mut ctx, params, open.hi, close.lo, Option.None))
             }
             if guard is Option.Some(g) {
-                parts.push(ctx.arena.text(" where "))
-                parts.push(fmt_expr(mut ctx, g))
+                hparts.push(ctx.arena.text(" where "))
+                hparts.push(fmt_expr(mut ctx, g))
             }
-            parts.push(ctx.arena.text(" "))
+            let header = ctx.arena.concat(hparts)
             // distinguish `test "t" provide { ... } { ... }` from `test "t" { ... }`
             let bsp = ctx.tree.exprs[body.index()].span
             if bsp.lo.to_u64() < ctx.src.len && ctx.src.byte(bsp.lo.to_u64()) != '{' {
@@ -304,50 +327,61 @@ pub fn fmt_item(
                     tail: Option.Some(prov_id),
                     ..
                 } {
-                    parts.push(fmt_expr(mut ctx, prov_id))
+                    parts.push(
+                        ctx.arena.triple(header, ctx.arena.text(" "), fmt_expr(mut ctx, prov_id)),
+                    )
                 } else {
-                    parts.push(fmt_block(mut ctx, body, false))
+                    let is_empty = is_empty_block_expr(ctx, body)
+                    let bdoc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
+                    parts.push(ctx.attach_brace(header, bdoc, is_empty))
                 }
             } else {
-                parts.push(fmt_block(mut ctx, body, false))
+                let is_empty = is_empty_block_expr(ctx, body)
+                let bdoc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
+                parts.push(ctx.attach_brace(header, bdoc, is_empty))
             }
         },
         blood.SurfaceItemKind.Trait { generics, members } => {
-            parts.push(vis)
-            parts.push(ctx.arena.text("trait "))
-            parts.push(ctx.path_doc(item.name, item.name_span))
-            parts.push(fmt_generics(mut ctx, generics, item.name_span.hi, item.span.hi))
-            parts.push(ctx.arena.text(" "))
+            let header = ctx.arena.concat(
+                [
+                    vis,
+                    ctx.arena.text("trait "),
+                    ctx.path_doc(item.name, item.name_span),
+                    fmt_generics(mut ctx, generics, item.name_span.hi, item.span.hi),
+                ],
+            )
             let open = ctx.find_punct_in(
                 item.name_span.hi,
                 item.span.hi,
                 blood.Punct.LBrace,
             ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
-            parts.push(
-                fmt_member_block(mut ctx, members, Option.None, open.hi, item.span.hi - 1u32),
-            )
+            let close_lo = item.span.hi - 1u32
+            let is_empty = members.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let body_doc = fmt_member_block(mut ctx, members, Option.None, open.hi, close_lo)
+            parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
         blood.SurfaceItemKind.Service { members, shareable, default_layer } => {
-            parts.push(vis)
-            if shareable { parts.push(ctx.arena.text("shareable ")) }
+            let hparts: Vec<dprint.blood.doc.DocId> = [vis]
+            if shareable { hparts.push(ctx.arena.text("shareable ")) }
             let is_extern = members.len() > 0u64
                 && ctx.tree.members[members[0u64].index()].extern_binding is Option.Some
-            if is_extern { parts.push(ctx.arena.text("extern ")) }
-            parts.push(ctx.arena.text("service "))
-            parts.push(ctx.path_doc(item.name, item.name_span))
+            if is_extern { hparts.push(ctx.arena.text("extern ")) }
+            hparts.push(ctx.arena.text("service "))
+            hparts.push(ctx.path_doc(item.name, item.name_span))
             if default_layer is Option.Some(dl) {
-                parts.push(ctx.arena.text(" default "))
-                parts.push(fmt_type(mut ctx, dl))
+                hparts.push(ctx.arena.text(" default "))
+                hparts.push(fmt_type(mut ctx, dl))
             }
-            parts.push(ctx.arena.text(" "))
+            let header = ctx.arena.concat(hparts)
             let open = ctx.find_punct_in(
                 item.name_span.hi,
                 item.span.hi,
                 blood.Punct.LBrace,
             ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
-            parts.push(
-                fmt_member_block(mut ctx, members, Option.None, open.hi, item.span.hi - 1u32),
-            )
+            let close_lo = item.span.hi - 1u32
+            let is_empty = members.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let body_doc = fmt_member_block(mut ctx, members, Option.None, open.hi, close_lo)
+            parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
         blood.SurfaceItemKind.Layer {
             params,
@@ -357,9 +391,11 @@ pub fn fmt_item(
             members,
             forward,
         } => {
-            parts.push(vis)
-            parts.push(ctx.arena.text("layer "))
-            parts.push(ctx.path_doc(item.name, item.name_span))
+            let hparts: Vec<dprint.blood.doc.DocId> = [
+                vis,
+                ctx.arena.text("layer "),
+                ctx.path_doc(item.name, item.name_span),
+            ]
             let after_name = item.name_span.hi
             if params.len() > 0u64 {
                 let colon_lo = match ctx.find_punct_in(
@@ -380,19 +416,19 @@ pub fn fmt_item(
                     colon_lo,
                     blood.Punct.RParen,
                 ) ?? blood.TextSpan { lo: colon_lo, hi: colon_lo }
-                parts.push(fmt_param_list(mut ctx, params, open.hi, close.lo, Option.None))
+                hparts.push(fmt_param_list(mut ctx, params, open.hi, close.lo, Option.None))
             }
-            parts.push(ctx.arena.text(": "))
+            hparts.push(ctx.arena.text(": "))
             for i in 0..services.len() {
-                if i > 0u64 { parts.push(ctx.arena.text(", ")) }
-                parts.push(fmt_type(mut ctx, services[i]))
+                if i > 0u64 { hparts.push(ctx.arena.text(", ")) }
+                hparts.push(fmt_type(mut ctx, services[i]))
             }
             if needs_row is Option.Some(nr) {
-                parts.push(ctx.arena.text(" needs "))
-                parts.push(fmt_row_types(mut ctx, nr, false))
+                hparts.push(ctx.arena.text(" needs "))
+                hparts.push(fmt_row_types(mut ctx, nr, false))
             }
-            parts.push(fmt_fails_row(mut ctx, fails_row))
-            parts.push(ctx.arena.text(" "))
+            hparts.push(fmt_fails_row(mut ctx, fails_row))
+            let header = ctx.arena.concat(hparts)
             let body_lbrace = find_layer_body_lbrace(
                 ctx,
                 services,
@@ -400,9 +436,11 @@ pub fn fmt_item(
                 fails_row,
                 item.span.hi,
             )
-            parts.push(
-                fmt_member_block(mut ctx, members, forward, body_lbrace.hi, item.span.hi - 1u32),
-            )
+            let close_lo = item.span.hi - 1u32
+            let is_empty = members.len() == 0u64 && forward is Option.None
+                && !ctx.trivia.has_in(body_lbrace.hi, close_lo)
+            let body_doc = fmt_member_block(mut ctx, members, forward, body_lbrace.hi, close_lo)
+            parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
         blood.SurfaceItemKind.LayerLet { ty, value } => {
             parts.push(ctx.arena.text("let "))
@@ -435,21 +473,22 @@ pub fn fmt_item(
             parts.push(fmt_braced_type_list(mut ctx, bitems, open.hi, close.lo))
         },
         blood.SurfaceItemKind.Impl { generics, trait_ty, for_ty, members } => {
-            parts.push(vis)
-            parts.push(ctx.arena.text("impl"))
-            parts.push(
-                fmt_generics(
-                    mut ctx,
-                    generics,
-                    item.span.lo,
-                    ctx.tree.types[trait_ty.index()].span.lo,
-                ),
+            let header = ctx.arena.concat(
+                [
+                    vis,
+                    ctx.arena.text("impl"),
+                    fmt_generics(
+                        mut ctx,
+                        generics,
+                        item.span.lo,
+                        ctx.tree.types[trait_ty.index()].span.lo,
+                    ),
+                    ctx.arena.text(" "),
+                    fmt_type(mut ctx, trait_ty),
+                    ctx.arena.text(" for "),
+                    fmt_type(mut ctx, for_ty),
+                ],
             )
-            parts.push(ctx.arena.text(" "))
-            parts.push(fmt_type(mut ctx, trait_ty))
-            parts.push(ctx.arena.text(" for "))
-            parts.push(fmt_type(mut ctx, for_ty))
-            parts.push(ctx.arena.text(" "))
             let open = ctx.find_punct_in(
                 ctx.tree.types[for_ty.index()].span.hi,
                 item.span.hi,
@@ -458,9 +497,10 @@ pub fn fmt_item(
                 lo: ctx.tree.types[for_ty.index()].span.hi,
                 hi: ctx.tree.types[for_ty.index()].span.hi,
             }
-            parts.push(
-                fmt_member_block(mut ctx, members, Option.None, open.hi, item.span.hi - 1u32),
-            )
+            let close_lo = item.span.hi - 1u32
+            let is_empty = members.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let body_doc = fmt_member_block(mut ctx, members, Option.None, open.hi, close_lo)
+            parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
         blood.SurfaceItemKind.DerivedImpl { generics, trait_ty, for_ty } => {
             parts.push(vis)
@@ -871,6 +911,7 @@ priv fn fmt_struct_fields(
     fields: Vec<blood.SurfaceField>,
     open_hi: u32,
     close_lo: u32,
+    extra_force_break: bool,
 ) -> dprint.blood.doc.DocId {
     if fields.len() == 0u64 {
         return ctx.empty_delimited("{", "}", open_hi, close_lo)
@@ -898,7 +939,7 @@ priv fn fmt_struct_fields(
         prev_end = f.span.hi
     }
 
-    let force_break = slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = extra_force_break || slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "{",
         "}",
@@ -937,6 +978,7 @@ priv fn fmt_enum_variants(
     variants: Vec<blood.SurfaceVariant>,
     open_hi: u32,
     close_lo: u32,
+    extra_force_break: bool,
 ) -> dprint.blood.doc.DocId {
     if variants.len() == 0u64 {
         return ctx.empty_delimited("{", "}", open_hi, close_lo)
@@ -966,7 +1008,7 @@ priv fn fmt_enum_variants(
         prev_end = v.span.hi
     }
 
-    let force_break = slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = extra_force_break || slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "{",
         "}",
@@ -1041,7 +1083,7 @@ priv fn fmt_one_variant(mut ctx: FmtCtx, v: blood.SurfaceVariant) -> dprint.bloo
                 blood.Punct.LBrace,
             ) ?? blood.TextSpan { lo: v.span.lo, hi: v.span.lo }
             parts.push(ctx.arena.text(" "))
-            parts.push(fmt_struct_fields(mut ctx, v.fields, open.hi, v.span.hi - 1u32))
+            parts.push(fmt_struct_fields(mut ctx, v.fields, open.hi, v.span.hi - 1u32, false))
         }
     }
     ctx.arena.concat(parts)

@@ -46,6 +46,17 @@ pub fn flatten_block(
     out
 }
 
+/// Whether a `SurfaceExprKind.Block` renders as bare `{}` with no statements and no inner comments.
+pub fn is_empty_block_expr(ctx: FmtCtx, block_id: blood.SurfaceExprId) -> bool {
+    let sp = ctx.tree.exprs[block_id.index()].span
+    let open_hi = sp.lo + 1u32
+    let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
+    if ctx.trivia.has_in(open_hi, close_lo) { return false }
+    if ctx.tree.notes.empty_blocks.contains(block_id.index().to_u32()) { return true }
+    let stmts = flatten_block(ctx.tree, ctx.tokens, block_id)
+    stmts.len() == 0u64
+}
+
 /// Format a braced `{ ... }` block, preserving single-line short blocks when they fit `lineWidth`,
 /// wrapping long blocks cleanly, preserving comments and blank lines, and inserting required
 /// disambiguating semicolons.
@@ -201,8 +212,10 @@ priv fn fmt_flat_stmt(mut ctx: FmtCtx, st: FlatStmt) -> dprint.blood.doc.DocId {
             parts.push(fmt_expr(mut ctx, value))
             if !is_assert {
                 if otherwise is Option.Some(else_blk) {
-                    parts.push(ctx.arena.text(" else "))
-                    parts.push(fmt_block(mut ctx, else_blk, false))
+                    let is_empty = is_empty_block_expr(ctx, else_blk)
+                    let blk_doc = fmt_block(mut ctx, else_blk, ctx.force_brace_multiline())
+                    parts.push(ctx.arena.text(" "))
+                    parts.push(ctx.attach_brace(ctx.arena.text("else"), blk_doc, is_empty))
                 }
             }
             ctx.arena.concat(parts)
