@@ -47,6 +47,13 @@ pub enum SingleLineBlocks {
     Prefer,
 }
 
+@derive(Eq, Copy)
+pub enum ContractsPosition {
+    Maintain,
+    SameLine,
+    NextLine,
+}
+
 pub struct FormatConfig {
     pub line_width: u32 = 100u32,
     pub use_tabs: bool = false,
@@ -54,6 +61,7 @@ pub struct FormatConfig {
     pub new_line_kind: NewLineKind = NewLineKind.Auto,
     pub brace_position: BracePosition = BracePosition.SameLine,
     pub single_line_blocks: SingleLineBlocks = SingleLineBlocks.Maintain,
+    pub contracts_position: ContractsPosition = ContractsPosition.Maintain,
     pub next_control_flow_position: NextControlFlowPosition = NextControlFlowPosition.SameLine,
     pub operator_position: OperatorPosition = OperatorPosition.NextLine,
     pub binary_expression_line_per_expression: bool = false,
@@ -135,6 +143,7 @@ pub fn resolve_config_values(
         new_line_kind: g_new_line ?? NewLineKind.Auto,
         brace_position: BracePosition.SameLine,
         single_line_blocks: SingleLineBlocks.Maintain,
+        contracts_position: ContractsPosition.Maintain,
         next_control_flow_position: NextControlFlowPosition.SameLine,
         operator_position: OperatorPosition.NextLine,
         binary_expression_line_per_expression: false,
@@ -192,6 +201,15 @@ pub fn resolve_config_values(
                     mut diags,
                     key,
                     "Found invalid value for 'singleLineBlocks'. Expected 'maintain', 'never', or 'prefer'.",
+                ),
+            }
+        } else if key == "contractsPosition" {
+            match parse_contracts_position_value(val) {
+                Option.Some(v) => cfg.contracts_position = v,
+                Option.None => push_diag(
+                    mut diags,
+                    key,
+                    "Found invalid value for 'contractsPosition'. Expected 'maintain', 'sameLine', or 'nextLine'.",
                 ),
             }
         } else if key == "nextControlFlowPosition" {
@@ -286,6 +304,8 @@ pub fn encode_config_json(cfg: FormatConfig) -> str {
     w.str(brace_position_str(cfg.brace_position))
     w.key("singleLineBlocks")
     w.str(single_line_blocks_str(cfg.single_line_blocks))
+    w.key("contractsPosition")
+    w.str(contracts_position_str(cfg.contracts_position))
     w.key("nextControlFlowPosition")
     w.str(next_control_flow_position_str(cfg.next_control_flow_position))
     w.key("operatorPosition")
@@ -347,6 +367,14 @@ priv fn single_line_blocks_str(v: SingleLineBlocks) -> str {
         SingleLineBlocks.Maintain => "maintain",
         SingleLineBlocks.Never => "never",
         SingleLineBlocks.Prefer => "prefer",
+    }
+}
+
+priv fn contracts_position_str(p: ContractsPosition) -> str {
+    match p {
+        ContractsPosition.Maintain => "maintain",
+        ContractsPosition.SameLine => "sameLine",
+        ContractsPosition.NextLine => "nextLine",
     }
 }
 
@@ -495,6 +523,19 @@ priv fn parse_single_line_blocks_value(v: std.json.Value) -> Option<SingleLineBl
         Option.Some(SingleLineBlocks.Never)
     } else if s == "prefer" {
         Option.Some(SingleLineBlocks.Prefer)
+    } else {
+        Option.None
+    }
+}
+
+priv fn parse_contracts_position_value(v: std.json.Value) -> Option<ContractsPosition> {
+    let Option.Some(s) = v.as_str() else { return Option.None }
+    if s == "maintain" {
+        Option.Some(ContractsPosition.Maintain)
+    } else if s == "sameLine" {
+        Option.Some(ContractsPosition.SameLine)
+    } else if s == "nextLine" {
+        Option.Some(ContractsPosition.NextLine)
     } else {
         Option.None
     }

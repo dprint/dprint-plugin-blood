@@ -786,26 +786,44 @@ priv fn fmt_fn_header(
     }
     parts.push(fmt_fails_row(mut ctx, fails_row))
     if contracts.len() > 0u64 {
-        let first_c_lo = ctx.tree.exprs[contracts[0u64].cond.index()].span.lo
-        let kw_idx = ctx.token_index_at_or_after(first_c_lo)
-        let kw_on_new_line = kw_idx > 0u64 && ctx.tokens[kw_idx - 1u64].newline
-        let multiline_contracts = contracts.len() > 1u64 || kw_on_new_line
-        let c_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
-        for c in contracts {
-            let kw = if c.promise { "ensures " } else { "requires " }
-            let cdoc = ctx.arena.pair(ctx.arena.text(kw), fmt_expr(mut ctx, c.cond))
-            if multiline_contracts {
-                c_parts.push(ctx.arena.hard_line())
-                c_parts.push(cdoc)
-            } else {
-                c_parts.push(ctx.arena.text(" "))
-                c_parts.push(cdoc)
-            }
-        }
-        if multiline_contracts {
-            parts.push(ctx.arena.indent(ctx.arena.concat(c_parts)))
-        } else {
-            parts.push(ctx.arena.concat(c_parts))
+        match ctx.config.contracts_position {
+            ContractsPosition.SameLine => {
+                let c_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+                for c in contracts {
+                    let kw = if c.promise { "ensures " } else { "requires " }
+                    let cdoc = ctx.arena.pair(ctx.arena.text(kw), fmt_expr(mut ctx, c.cond))
+                    c_parts.push(ctx.arena.line())
+                    c_parts.push(cdoc)
+                }
+                let header_so_far = ctx.arena.concat(parts)
+                return ctx.arena.group(
+                    ctx.arena.pair(header_so_far, ctx.arena.indent(ctx.arena.concat(c_parts))),
+                )
+            },
+            ContractsPosition.NextLine | ContractsPosition.Maintain => {
+                let first_c_lo = ctx.tree.exprs[contracts[0u64].cond.index()].span.lo
+                let kw_idx = ctx.token_index_at_or_after(first_c_lo)
+                let kw_on_new_line = kw_idx > 0u64 && ctx.tokens[kw_idx - 1u64].newline
+                let multiline_contracts = (ctx.config.contracts_position is ContractsPosition.NextLine)
+                    || contracts.len() > 1u64 || kw_on_new_line
+                let c_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+                for c in contracts {
+                    let kw = if c.promise { "ensures " } else { "requires " }
+                    let cdoc = ctx.arena.pair(ctx.arena.text(kw), fmt_expr(mut ctx, c.cond))
+                    if multiline_contracts {
+                        c_parts.push(ctx.arena.hard_line())
+                        c_parts.push(cdoc)
+                    } else {
+                        c_parts.push(ctx.arena.text(" "))
+                        c_parts.push(cdoc)
+                    }
+                }
+                if multiline_contracts {
+                    parts.push(ctx.arena.indent(ctx.arena.concat(c_parts)))
+                } else {
+                    parts.push(ctx.arena.concat(c_parts))
+                }
+            },
         }
     }
     ctx.arena.concat(parts)

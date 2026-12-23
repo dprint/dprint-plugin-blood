@@ -1,0 +1,21 @@
+~~ contractsPosition: nextLine ~~
+== always places requires and ensures clauses on indented lines ==
+pub fn clamp(x: i64) -> i64 requires x >= 0 {
+    x
+}
+
+pub fn div(a: i64, b: i64) -> i64 requires b != 0 ensures result >= 0 {
+    a / b
+}
+
+[expect]
+pub fn clamp(x: i64) -> i64
+    requires x >= 0 {
+    x
+}
+
+pub fn div(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures result >= 0 {
+    a / b
+}
