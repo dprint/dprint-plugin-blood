@@ -1,6 +1,6 @@
 {
   "name": "@dprint/blood",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Wasm buffer for dprint-plugin-blood.",
   "main": "./index.js",
   "types": "./index.d.ts",
