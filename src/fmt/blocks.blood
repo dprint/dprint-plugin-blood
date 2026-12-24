@@ -64,6 +64,9 @@ pub fn fmt_block(
     block_id: blood.SurfaceExprId,
     force_multiline: bool,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     let sp = ctx.tree.exprs[block_id.index()].span
     let open_hi = sp.lo + 1u32
     let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }

@@ -1,0 +1,43 @@
+~~ preferSingleLine: true, trailingCommas: always ~~
+== trailingCommas always keeps trailing commas on collapsed lists except rest patterns ==
+pub struct S<
+    T = Vec<
+        i64,
+    >,
+> {
+    pub x: T,
+}
+
+pub fn f(
+    p: Point,
+) -> i64 {
+    match p {
+        Point {
+            x,
+            ..
+        } => x,
+    }
+}
+
+pub fn gen(
+    arms: Ast,
+) -> Ast {
+    quote {
+        match x {
+            ..$arms,
+        }
+    }
+}
+
+[expect]
+pub struct S<T = Vec<i64,>,> { pub x: T, }
+
+pub fn f(p: Point,) -> i64 {
+    match p { Point { x, .. } => x, }
+}
+
+pub fn gen(arms: Ast,) -> Ast {
+    quote {
+        match x { ..$arms, }
+    }
+}

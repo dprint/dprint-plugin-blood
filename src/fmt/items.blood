@@ -588,7 +588,7 @@ priv fn fmt_attr(mut ctx: FmtCtx, attr: blood.SurfaceAttr) -> dprint.blood.doc.D
         trails.push(trail)
         prev_end = vsp.hi
     }
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open.hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open.hi, entries[0u64].lo)
     let list_doc = ctx.finish_comma_list(
         "(",
         ")",
@@ -651,7 +651,7 @@ priv fn fmt_generics(
         prev_end = ghi
     }
 
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open.hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open.hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "<",
         ">",
@@ -849,7 +849,7 @@ priv fn fmt_param_list(
         prev_end = p.span.hi
     }
 
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "(",
         ")",
@@ -950,7 +950,7 @@ priv fn fmt_struct_fields(
         prev_end = f.span.hi
     }
 
-    let force_break = extra_force_break || slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = extra_force_break || ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "{",
         "}",
@@ -1019,7 +1019,7 @@ priv fn fmt_enum_variants(
         prev_end = v.span.hi
     }
 
-    let force_break = extra_force_break || slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = extra_force_break || ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "{",
         "}",
@@ -1071,7 +1071,7 @@ priv fn fmt_one_variant(mut ctx: FmtCtx, v: blood.SurfaceVariant) -> dprint.bloo
                 trails.push(tr)
                 pe = tsp.hi
             }
-            let fb = entries.len() > 0u64 && slice_has_newline(ctx.src, open.hi, entries[0u64].lo)
+            let fb = entries.len() > 0u64 && ctx.list_has_forced_break(open.hi, entries[0u64].lo)
             parts.push(
                 ctx.finish_comma_list(
                     "(",
@@ -1210,7 +1210,7 @@ priv fn fmt_braced_type_list(
         trails.push(trail)
         prev_end = tsp.hi
     }
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "{",
         "}",
