@@ -178,7 +178,13 @@
       }],
       "x-example": {
         "input": [
-          "pub fn sum(a: i64, b: i64, c: i64, d: i64) -> i64 {",
+          "pub fn sum(",
+          "    first_computed_value: i64,",
+          "    second_computed_value: i64,",
+          "    third_computed_value: i64,",
+          "    fourth_computed_value: i64,",
+          "    fifth_computed_value: i64,",
+          ") -> i64 {",
           "    first_computed_value + second_computed_value + third_computed_value + fourth_computed_value + fifth_computed_value",
           "}"
         ]

@@ -1,0 +1,67 @@
+~~ operatorPosition: nextLine, lineWidth: 40 ~~
+== explicit nextLine places wrapped binary operators at start of line ==
+pub fn calc(alpha: i64, beta: i64, gamma: i64, delta: i64) -> i64 {
+    alpha + beta - gamma + delta + alpha + beta
+}
+
+[expect]
+pub fn calc(
+    alpha: i64,
+    beta: i64,
+    gamma: i64,
+    delta: i64,
+) -> i64 {
+    alpha + beta - gamma + delta + alpha
+        + beta
+}
+
+== trailing and split comments under nextLine ==
+pub fn comments(a: i64, b: i64, c: i64) -> i64 {
+    let x = a + // comment a
+        b + // comment b
+        c // comment c
+    let y = a
+        // before +
+        +
+        // after +
+        b + c
+    x + y
+}
+
+[expect]
+pub fn comments(
+    a: i64,
+    b: i64,
+    c: i64,
+) -> i64 {
+    let x = a // comment a
+        + b // comment b
+        + c // comment c
+    let y = a
+        // before +
+        // after +
+        + b
+        + c
+    x + y
+}
+
+== mixed precedence and unary minus under nextLine ==
+pub fn precedence(alpha: i64, beta: i64, gamma: i64, delta: i64) -> i64 {
+    let a = alpha * beta + gamma * delta + alpha + beta
+    let b = alpha + -beta - -gamma + -delta + -1
+    a + b
+}
+
+[expect]
+pub fn precedence(
+    alpha: i64,
+    beta: i64,
+    gamma: i64,
+    delta: i64,
+) -> i64 {
+    let a = alpha * beta + gamma * delta
+        + alpha + beta
+    let b = alpha + -beta - -gamma
+        + -delta + -1
+    a + b
+}

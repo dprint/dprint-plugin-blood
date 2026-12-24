@@ -706,49 +706,64 @@ priv fn fmt_binary_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.b
         return first_doc
     }
 
+    let want_same_line = ctx.config.operator_position is OperatorPosition.SameLine
     let op_strs: Vec<str> = Vec.with_capacity<str>(ops.len())
+    let same_ops: Vec<bool> = Vec.with_capacity<bool>(ops.len())
+    let force_breaks: Vec<bool> = Vec.with_capacity<bool>(ops.len())
     let rhs_docs: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(ops.len())
-    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(ops.len())
+    let comments: Vec<BinOpComments> = Vec.with_capacity<BinOpComments>(ops.len())
     let has_comments = false
     let prev_hi = ctx.tree.exprs[operands[0u64].index()].span.hi
 
     for i in 0..ops.len() {
+        let lhs_id = operands[i]
         let next_id = operands[i + 1u64]
         let next_lo = ctx.tree.exprs[next_id.index()].span.lo
-        let lead = ctx.leading_comments(next_lo, prev_hi, false)
-        if lead.has_any { has_comments = true }
-        op_strs.push(blood.pratt_binop_spelling(ops[i]))
+        let op = ops[i]
+        let ctx_break = contextual_lhs_requires_break(ctx, lhs_id, op, i == 0u64)
+        // keep `>` and `>>` leading so a newline after them never closes an earlier `<` as type args
+        let must_next_line = (op is std.meta.BinOp.Gt || op is std.meta.BinOp.Shr) || ctx_break
+        same_ops.push(want_same_line && !must_next_line)
+        force_breaks.push(
+            !ctx.flat_only && ctx_break && slice_has_newline(ctx.src, prev_hi, next_lo),
+        )
+        let c = take_binop_comments(mut ctx, prev_hi, next_lo, op)
+        if c.has_any { has_comments = true }
+        op_strs.push(blood.pratt_binop_spelling(op))
         rhs_docs.push(fmt_expr(mut ctx, next_id))
-        leads.push(move lead)
+        comments.push(move c)
         prev_hi = ctx.tree.exprs[next_id.index()].span.hi
     }
 
-    let same_line = ctx.config.operator_position is OperatorPosition.SameLine
-
     if has_comments {
-        let head = if same_line {
-            ctx.arena.pair(first_doc, ctx.arena.text_owned(" ${op_strs[0u64]}"))
-        } else {
-            first_doc
+        let head_parts: Vec<dprint.blood.doc.DocId> = [first_doc]
+        if same_ops[0u64] {
+            head_parts.push(ctx.arena.text_owned(" ${op_strs[0u64]}"))
         }
+        if comments[0u64].trail is Option.Some(tc) {
+            head_parts.push(tc)
+        }
+        let head = ctx.arena.concat(head_parts)
+
         let tail_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
         for i in 0..ops.len() {
-            let lead = leads[i]
-            if lead.has_any {
-                tail_parts.push(ctx.arena.hard_line())
-                for d in lead.docs { tail_parts.push(d) }
-                tail_parts.push(ctx.arena.hard_line())
-            } else {
+            let c = comments[i]
+            tail_parts.push(ctx.arena.hard_line())
+            if c.lead_docs.len() > 0u64 {
+                for d in c.lead_docs { tail_parts.push(d) }
                 tail_parts.push(ctx.arena.hard_line())
             }
-            if same_line {
-                tail_parts.push(rhs_docs[i])
-                if i + 1u64 < ops.len() {
+            if !same_ops[i] {
+                tail_parts.push(ctx.arena.text_owned("${op_strs[i]} "))
+            }
+            tail_parts.push(rhs_docs[i])
+            if i + 1u64 < ops.len() {
+                if same_ops[i + 1u64] {
                     tail_parts.push(ctx.arena.text_owned(" ${op_strs[i + 1u64]}"))
                 }
-            } else {
-                tail_parts.push(ctx.arena.text_owned("${op_strs[i]} "))
-                tail_parts.push(rhs_docs[i])
+                if comments[i + 1u64].trail is Option.Some(tc) {
+                    tail_parts.push(tc)
+                }
             }
         }
         let rest = ctx.arena.indent(ctx.arena.concat(tail_parts))
@@ -758,24 +773,26 @@ priv fn fmt_binary_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.b
     let fill_parts: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(
         operands.len() * 2u64,
     )
-    if same_line {
+    if same_ops[0u64] {
         fill_parts.push(ctx.arena.pair(first_doc, ctx.arena.text_owned(" ${op_strs[0u64]}")))
-        for i in 0..ops.len() {
-            fill_parts.push(ctx.arena.line())
-            if i + 1u64 < ops.len() {
-                fill_parts.push(
-                    ctx.arena.pair(rhs_docs[i], ctx.arena.text_owned(" ${op_strs[i + 1u64]}")),
-                )
-            } else {
-                fill_parts.push(rhs_docs[i])
-            }
-        }
     } else {
         fill_parts.push(first_doc)
-        for i in 0..ops.len() {
+    }
+    for i in 0..ops.len() {
+        if force_breaks[i] {
+            fill_parts.push(ctx.arena.hard_line())
+        } else {
             fill_parts.push(ctx.arena.line())
-            fill_parts.push(ctx.arena.pair(ctx.arena.text_owned("${op_strs[i]} "), rhs_docs[i]))
         }
+        let item_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+        if !same_ops[i] {
+            item_parts.push(ctx.arena.text_owned("${op_strs[i]} "))
+        }
+        item_parts.push(rhs_docs[i])
+        if i + 1u64 < ops.len() && same_ops[i + 1u64] {
+            item_parts.push(ctx.arena.text_owned(" ${op_strs[i + 1u64]}"))
+        }
+        fill_parts.push(ctx.arena.concat(item_parts))
     }
 
     // indent continuation lines (everything after the first operand)
@@ -787,6 +804,109 @@ priv fn fmt_binary_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.b
         indented_parts.push(ctx.arena.indent(fill_parts[j]))
     }
     ctx.arena.fill(indented_parts)
+}
+
+priv struct BinOpComments {
+    trail: Option<dprint.blood.doc.DocId>,
+    lead_docs: Vec<dprint.blood.doc.DocId>,
+    has_any: bool,
+}
+
+/// Collect trailing and standalone comments between adjacent binary operands without
+/// misclassifying a standalone operator line as a blank line between surrounding comments.
+priv fn take_binop_comments(
+    mut ctx: FmtCtx,
+    prev_hi: u32,
+    next_lo: u32,
+    op: std.meta.BinOp,
+) -> BinOpComments {
+    if !ctx.trivia.has_before(next_lo) {
+        return BinOpComments {
+            trail: Option.None,
+            lead_docs: Vec.new<dprint.blood.doc.DocId>(),
+            has_any: false,
+        }
+    }
+    let trail = ctx.trailing_comment(prev_hi, next_lo)
+    if !ctx.trivia.has_before(next_lo) {
+        return BinOpComments {
+            trail,
+            lead_docs: Vec.new<dprint.blood.doc.DocId>(),
+            has_any: trail is Option.Some,
+        }
+    }
+    let op_punct = blood.pratt_binop_info(op).1
+    match ctx.find_punct_in(prev_hi, next_lo, op_punct) {
+        Option.Some(op_sp) => {
+            let before_op = ctx.leading_comments(op_sp.lo, prev_hi, false)
+            let first_after_lo = if ctx.trivia.has_before(next_lo) {
+                ctx.trivia.comments[ctx.trivia.idx].span.lo
+            } else { next_lo }
+            let after_op = ctx.leading_comments(next_lo, op_sp.hi, false)
+            let lead_docs: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+            for d in before_op.docs { lead_docs.push(d) }
+            if before_op.has_any && after_op.has_any {
+                let real_blank = !before_op.ends_with_doc
+                    && (ctx.lines.has_blank_line_between(before_op.last_hi, op_sp.lo)
+                        || ctx.lines.has_blank_line_between(op_sp.hi, first_after_lo))
+                if real_blank {
+                    lead_docs.push(ctx.arena.blank_line())
+                } else {
+                    lead_docs.push(ctx.arena.hard_line())
+                }
+            }
+            for d in after_op.docs { lead_docs.push(d) }
+            let has_any = (trail is Option.Some) || before_op.has_any || after_op.has_any
+            BinOpComments { trail, lead_docs: move lead_docs, has_any }
+        },
+        Option.None => {
+            let lead = ctx.leading_comments(next_lo, prev_hi, false)
+            let has_any = (trail is Option.Some) || lead.has_any
+            BinOpComments { trail, lead_docs: move lead.docs, has_any }
+        },
+    }
+}
+
+/// Whether placing `op` on the same line as `lhs_id` would be parsed as a contextual
+/// keyword form (`defer`/`errdefer` statement or `fail` expression) instead of a variable.
+priv fn contextual_lhs_requires_break(
+    ctx: FmtCtx,
+    lhs_id: blood.SurfaceExprId,
+    op: std.meta.BinOp,
+    is_first: bool,
+) -> bool {
+    if is_first && !(ctx.tree.notes.expr_parens.lookup(lhs_id.index().to_u32()) is Option.Some) {
+        let expr = ctx.tree.exprs[lhs_id.index()]
+        if !is_raw_ident_at(ctx.src, expr.span.lo) {
+            if expr.kind is blood.SurfaceExprKind.Path { name }
+                && (name == "defer" || name == "errdefer") {
+                return true
+            }
+        }
+    }
+    if op is std.meta.BinOp.Sub || op is std.meta.BinOp.BitOr {
+        return ends_with_bare_fail(ctx, lhs_id)
+    }
+    false
+}
+
+/// Whether `id` ends with an unparenthesized, unescaped `fail` identifier token.
+priv fn ends_with_bare_fail(ctx: FmtCtx, id: blood.SurfaceExprId) -> bool {
+    let cur = id
+    loop {
+        if ctx.tree.notes.expr_parens.lookup(cur.index().to_u32()) is Option.Some {
+            return false
+        }
+        let expr = ctx.tree.exprs[cur.index()]
+        match expr.kind {
+            blood.SurfaceExprKind.Path { name } => {
+                return name == "fail" && !is_raw_ident_at(ctx.src, expr.span.lo)
+            },
+            blood.SurfaceExprKind.Binary { rhs, .. } => cur = rhs,
+            blood.SurfaceExprKind.Unary { operand, .. } => cur = operand,
+            _ => return false,
+        }
+    }
 }
 
 priv fn collect_binary_chain(

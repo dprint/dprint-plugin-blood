@@ -34,3 +34,203 @@ pub fn logic(
         b &&
         c
 }
+
+== greater-than and right-shift stay on nextLine to avoid type-arg ambiguity ==
+pub fn cmp(a: i64, b: i64, c_very_long_ident: i64, d_very_long_ident: i64) -> bool {
+    verify(a < b, c_very_long_ident > d_very_long_ident)
+    verify(
+        a < b,
+        c_very_long_ident
+            // check upper bound
+            > d_very_long_ident,
+    )
+    let tup = (a < b, c_very_long_ident > d_very_long_ident)
+    let arr = [a < b, c_very_long_ident > d_very_long_ident]
+    verify(o.x < a, b < c_very_long_ident >> d_very_long_ident)
+    let _ = (tup, arr)
+    a < b
+    c_very_long_ident > d_very_long_ident
+}
+
+[expect]
+pub fn cmp(
+    a: i64,
+    b: i64,
+    c_very_long_ident: i64,
+    d_very_long_ident: i64,
+) -> bool {
+    verify(
+        a < b,
+        c_very_long_ident
+            > d_very_long_ident,
+    )
+    verify(
+        a < b,
+        c_very_long_ident
+            // check upper bound
+            > d_very_long_ident,
+    )
+    let tup = (
+        a < b,
+        c_very_long_ident
+            > d_very_long_ident,
+    )
+    let arr = [
+        a < b,
+        c_very_long_ident
+            > d_very_long_ident,
+    ]
+    verify(
+        o.x < a,
+        b <
+            c_very_long_ident
+                >> d_very_long_ident,
+    )
+    let _ = (tup, arr)
+    a < b
+    c_very_long_ident
+        > d_very_long_ident
+}
+
+== chained less-than and greater-than in if condition ==
+pub fn cond(alpha_one: i64, beta_two: i64, gamma_three: i64) -> i64 {
+    if alpha_one < beta_two > gamma_three { 1 } else { 0 }
+}
+
+[expect]
+pub fn cond(
+    alpha_one: i64,
+    beta_two: i64,
+    gamma_three: i64,
+) -> i64 {
+    if alpha_one < beta_two
+        > gamma_three { 1 } else { 0 }
+}
+
+== contextual defer, errdefer, and fail keep ambiguous operators on nextLine ==
+pub fn contextual(defer: i64, errdefer: i64, fail: i64, y: i64, very_long_y_identifier_value_name: i64) -> i64 {
+    defer
+        - very_long_y_identifier_value_name
+    defer
+        + very_long_y_identifier_value_name
+    errdefer
+        + very_long_y_identifier_value_name
+    defer
+        - y
+    fail
+        // subtract y
+        - y
+    fail
+        // bitwise or
+        | y
+    y * fail
+        - very_long_y_identifier_value_name
+    (defer) + very_long_y_identifier_value_name
+    fail + very_long_y_identifier_value_name
+}
+
+[expect]
+pub fn contextual(
+    defer: i64,
+    errdefer: i64,
+    fail: i64,
+    y: i64,
+    very_long_y_identifier_value_name: i64,
+) -> i64 {
+    defer
+        - very_long_y_identifier_value_name
+    defer
+        + very_long_y_identifier_value_name
+    errdefer
+        + very_long_y_identifier_value_name
+    defer
+        - y
+    fail
+        // subtract y
+        - y
+    fail
+        // bitwise or
+        | y
+    y * fail
+        - very_long_y_identifier_value_name
+    (defer) +
+        very_long_y_identifier_value_name
+    fail +
+        very_long_y_identifier_value_name
+}
+
+== trailing and split comments in binary chains ==
+pub fn comments(a: i64, b: i64, c: i64) -> i64 {
+    let x = a + // comment a
+        b + // comment b
+        c // comment c
+    let y = a + // on a
+        // on b
+        b
+    let z = a
+        // before +
+        +
+        // after +
+        b + c
+    let w = a // on a
+        + // on op
+        b
+    let _ = c > // keep gt on next line
+        a
+    x + y + z + w
+}
+
+[expect]
+pub fn comments(
+    a: i64,
+    b: i64,
+    c: i64,
+) -> i64 {
+    let x = a + // comment a
+        b + // comment b
+        c // comment c
+    let y = a + // on a
+        // on b
+        b
+    let z = a +
+        // before +
+        // after +
+        b +
+        c
+    let w = a + // on a
+        // on op
+        b
+    let _ = c // keep gt on next line
+        > a
+    x + y + z + w
+}
+
+== mixed precedence and unary minus on continuation lines ==
+pub fn precedence(alpha: i64, beta: i64, gamma: i64, delta: i64) -> i64 {
+    let a = (alpha + beta) * (gamma + delta) + alpha * beta
+    let b = alpha * beta + gamma * delta + alpha + beta
+    let c = alpha + -beta - -gamma + -delta + -1
+    let ok = alpha == beta && gamma != delta && alpha <= gamma
+    let _ = ok
+    a + b + c
+}
+
+[expect]
+pub fn precedence(
+    alpha: i64,
+    beta: i64,
+    gamma: i64,
+    delta: i64,
+) -> i64 {
+    let a = (alpha + beta) *
+        (gamma + delta) +
+        alpha * beta
+    let b = alpha * beta +
+        gamma * delta + alpha + beta
+    let c = alpha + -beta - -gamma +
+        -delta + -1
+    let ok = alpha == beta &&
+        gamma != delta && alpha <= gamma
+    let _ = ok
+    a + b + c
+}
