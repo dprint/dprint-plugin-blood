@@ -47,7 +47,7 @@ To add configuration, specify a `"blood"` key in your `dprint.json`:
 | `preferSingleLine`                   | `false`                | Collapse multi-line lists onto a single line when they fit within `lineWidth`.     |
 | `trailingCommas`                     | `"onlyMultiLine"`      | `"never"`, `"always"`, or `"onlyMultiLine"`.                                       |
 | `semiColons`                         | `"asi"`                | `"asi"` (omit optional semicolons) or `"prefer"` (emit trailing semicolons).       |
-| `commentLine.forceSpaceAfterSlashes` | `false`                | Enforce a single space after `//` and `///` comment slashes.                       |
+| `commentLine.forceSpaceAfterSlashes` | `false`                | Ensure a space after `//` and `///` comment slashes.                               |
 | `ignoreNodeCommentText`              | `"dprint-ignore"`      | Leading comment directive to leave the next item, member, or statement as-is.      |
 | `ignoreFileCommentText`              | `"dprint-ignore-file"` | Top-of-file comment directive to skip formatting the entire file.                  |
 

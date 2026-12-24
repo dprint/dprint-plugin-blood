@@ -8,6 +8,12 @@ pub fn add(a: i64, b: i64) -> i64 {
     //compute
     //
     //=== banner ===
+    //*** stars ***
+    //~~~ tilde ~~~
+    //### hash ###
+    //___ under ___
+    //-- short dash
+    //== short eq
     a + b //trailing
 }
 
@@ -20,5 +26,115 @@ pub fn add(a: i64, b: i64) -> i64 {
     // compute
     //
     //=== banner ===
+    //*** stars ***
+    //~~~ tilde ~~~
+    //### hash ###
+    //___ under ___
+    //-- short dash
+    //== short eq
     a + b // trailing
 }
+
+== spaces markdown doc syntax and single-symbol comments ==
+///# Heading
+///## Subheading
+///### Level 3
+///- bullet
+///* bullet
+///*italic*
+///**bold**
+///__underline__
+///~~strike~~
+///!note
+pub fn markdown_docs() {
+    //- single dash
+    //= single eq
+    //* single star
+    //~ single tilde
+    //# single hash
+    //!single bang
+    1
+}
+
+[expect]
+/// # Heading
+/// ## Subheading
+/// ### Level 3
+/// - bullet
+/// * bullet
+/// *italic*
+/// **bold**
+/// __underline__
+/// ~~strike~~
+/// !note
+pub fn markdown_docs() {
+    // - single dash
+    // = single eq
+    // * single star
+    // ~ single tilde
+    // # single hash
+    // !single bang
+    1
+}
+
+== preserves 4+ slashes, extra spaces, tabs, and formats non-ASCII UTF-8 ==
+////section divider
+///    indented code
+///日本語
+///🎉emoji
+pub fn unicode_and_indent() {
+    //  two spaces
+    //	tabbed
+    //héllo
+    1 //—end
+}
+
+pub fn empty_block() {
+    //inside empty
+}
+//eof
+
+[expect]
+////section divider
+///    indented code
+/// 日本語
+/// 🎉emoji
+pub fn unicode_and_indent() {
+    //  two spaces
+    //	tabbed
+    // héllo
+    1 // —end
+}
+
+pub fn empty_block() {
+    // inside empty
+}
+// eof
+
+== formats dprint-ignore while keeping ignored item verbatim ==
+//dprint-ignore
+pub fn   keep( a:i64 )->i64{a+1}
+
+pub fn next() -> i64 {
+    //formatted
+    1
+}
+
+[expect]
+// dprint-ignore
+pub fn   keep( a:i64 )->i64{a+1}
+
+pub fn next() -> i64 {
+    // formatted
+    1
+}
+
+== dprint-ignore-file without space skips entire file ==
+//dprint-ignore-file
+//untouched
+pub   fn   keep( a:i64 )->i64{a+1}
+
+[expect]
+//dprint-ignore-file
+//untouched
+pub   fn   keep( a:i64 )->i64{a+1}

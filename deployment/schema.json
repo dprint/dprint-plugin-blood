@@ -338,7 +338,7 @@
       }
     },
     "commentLine.forceSpaceAfterSlashes": {
-      "description": "Whether to enforce a single space after `//` and `///` comment slashes (leaving empty comments and divider banners unchanged).",
+      "description": "Whether to ensure a space after `//` and `///` comment slashes (leaving empty comments and divider banners unchanged).",
       "default": false,
       "type": "boolean",
       "x-example": {

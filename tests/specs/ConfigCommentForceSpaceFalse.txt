@@ -1,0 +1,14 @@
+~~ commentLine.forceSpaceAfterSlashes: false ~~
+== keeps unspaced comments intact when disabled ==
+///Adds two numbers.
+pub fn add(a: i64, b: i64) -> i64 {
+    //compute
+    a + b //trailing
+}
+
+[expect]
+///Adds two numbers.
+pub fn add(a: i64, b: i64) -> i64 {
+    //compute
+    a + b //trailing
+}
