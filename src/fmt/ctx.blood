@@ -330,7 +330,7 @@ pub fn FmtCtx.list_has_forced_break(ctx: FmtCtx, lo: u32, hi: u32) -> bool {
     slice_has_newline(ctx.src, lo, hi)
 }
 
-/// Whether `semicolons: "prefer"` (or `true`) is active (emit optional trailing semicolons).
+/// Whether `semicolons: true` (or `"prefer"`) is active (emit optional trailing semicolons).
 pub fn FmtCtx.prefer_semi(ctx: FmtCtx) -> bool {
     ctx.config.semicolons is Semicolons.Prefer
 }

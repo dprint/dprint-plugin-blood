@@ -364,19 +364,19 @@
     },
     "semicolons": {
       "description": "Whether to emit optional semicolons on declarations and statements.",
-      "default": "asi",
+      "default": false,
       "oneOf": [{
-        "const": "asi",
+        "const": false,
         "description": "Omits optional semicolons and emits them only where Blood grammar requires disambiguation."
       }, {
-        "const": "prefer",
+        "const": true,
         "description": "Emits trailing semicolons on `namespace`, `const`, `type`, `bundle`, signatures, and block statements (keeping value tail expressions semicolon-free)."
       }, {
-        "const": false,
-        "description": "Alias for `\"asi\"`."
+        "const": "asi",
+        "description": "Alias for `false`."
       }, {
-        "const": true,
-        "description": "Alias for `\"prefer\"`."
+        "const": "prefer",
+        "description": "Alias for `true`."
       }],
       "x-example": {
         "input": [

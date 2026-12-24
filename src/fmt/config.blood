@@ -282,7 +282,7 @@ pub fn resolve_config_values(
                 Option.None => push_diag(
                     mut diags,
                     key,
-                    "Found invalid value for 'semicolons'. Expected 'asi', 'prefer', true, or false.",
+                    "Found invalid value for 'semicolons'. Expected false, true, 'asi', or 'prefer'.",
                 ),
             }
         } else if key == "commentLine.forceSpaceAfterSlashes" {
@@ -335,8 +335,7 @@ pub fn encode_config_json(cfg: FormatConfig) -> str {
     w.field_bool("preferSingleLine", cfg.prefer_single_line)
     w.key("trailingCommas")
     w.str(trailing_commas_str(cfg.trailing_commas))
-    w.key("semicolons")
-    w.str(semicolons_str(cfg.semicolons))
+    w.field_bool("semicolons", cfg.semicolons is Semicolons.Prefer)
     w.field_bool(
         "commentLine.forceSpaceAfterSlashes",
         cfg.comment_line_force_space_after_slashes,
@@ -423,13 +422,6 @@ priv fn trailing_commas_str(tc: TrailingCommas) -> str {
         TrailingCommas.Never => "never",
         TrailingCommas.Always => "always",
         TrailingCommas.OnlyMultiLine => "onlyMultiLine",
-    }
-}
-
-priv fn semicolons_str(sc: Semicolons) -> str {
-    match sc {
-        Semicolons.Asi => "asi",
-        Semicolons.Prefer => "prefer",
     }
 }
 
