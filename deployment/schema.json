@@ -135,15 +135,15 @@
       }
     },
     "nextControlFlowPosition": {
-      "description": "Where to place the next control-flow keyword (`else`, `catch`) after a closing brace.",
+      "description": "Where to place chained control-flow keywords (`else` in `if`/`for`/`let ... else`, and `catch` in `try { ... } catch { ... }`). Postfix `expr catch { ... }` always stays on the same line per Blood grammar.",
       "type": "string",
       "default": "sameLine",
       "oneOf": [{
         "const": "sameLine",
-        "description": "Places `else` and `catch` on the same line as the closing brace."
+        "description": "Places `else` and `try ... catch` on the same line as the preceding branch or `let` expression."
       }, {
         "const": "nextLine",
-        "description": "Places `else` and `catch` on the next line."
+        "description": "Places `else` and `try ... catch` on the next line."
       }],
       "x-example": {
         "input": [

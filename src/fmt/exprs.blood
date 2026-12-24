@@ -415,16 +415,23 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
             let is_empty = is_empty_block_expr(ctx, body)
             let bdoc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
             let try_part = ctx.attach_brace(ctx.arena.text("try"), bdoc, is_empty)
+            let body_hi = ctx.tree.exprs[body.index()].span.hi
+            let catch_sp = ctx.find_context_in(
+                body_hi,
+                sp.hi,
+                blood.ContextWord.Catch,
+            ) ?? blood.TextSpan { lo: body_hi, hi: body_hi }
+            let sep = ctx.next_control_flow_sep(body_hi, catch_sp.lo)
             let arms_doc = fmt_match_arms(
                 mut ctx,
                 arms,
                 pass_on,
-                ctx.tree.exprs[body.index()].span.hi,
+                catch_sp.hi,
                 sp.hi,
                 ctx.force_brace_multiline(),
             )
             let catch_part = ctx.attach_brace(ctx.arena.text("catch"), arms_doc, false)
-            ctx.arena.triple(try_part, ctx.next_control_flow_sep(), catch_part)
+            ctx.arena.triple(try_part, sep, catch_part)
         },
         blood.SurfaceExprKind.For { pat, ty, access, start, end, body, otherwise } => {
             let hparts: Vec<dprint.blood.doc.DocId> = [
@@ -455,10 +462,17 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
             let bdoc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
             let for_part = ctx.attach_brace(header, bdoc, is_empty)
             if otherwise is Option.Some(eb) {
+                let body_hi = ctx.tree.exprs[body.index()].span.hi
+                let eb_lo = ctx.tree.exprs[eb.index()].span.lo
+                let else_lo = match ctx.find_keyword_in(body_hi, eb_lo, blood.Keyword.Else) {
+                    Option.Some(s) => s.lo,
+                    Option.None => eb_lo,
+                }
+                let sep = ctx.next_control_flow_sep(body_hi, else_lo)
                 let eb_empty = is_empty_block_expr(ctx, eb)
                 let eb_doc = fmt_block(mut ctx, eb, ctx.force_brace_multiline())
                 let else_part = ctx.attach_brace(ctx.arena.text("else"), eb_doc, eb_empty)
-                ctx.arena.triple(for_part, ctx.next_control_flow_sep(), else_part)
+                ctx.arena.triple(for_part, sep, else_part)
             } else {
                 for_part
             }
@@ -1399,15 +1413,21 @@ priv fn fmt_if_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood
     let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
     let cur = root
     let first = true
+    let prev_hi: u32 = 0u32
     loop {
         let expr = ctx.tree.exprs[cur.index()].clone()
         let blood.SurfaceExprKind.If { cond, then_branch, else_branch } = expr.kind else { break }
-        let cond_doc = fmt_expr(mut ctx, cond)
         let header = if first {
             first = false
+            let cond_doc = fmt_expr(mut ctx, cond)
             ctx.arena.pair(ctx.arena.text("if "), cond_doc)
         } else {
-            parts.push(ctx.next_control_flow_sep())
+            let else_lo = match ctx.find_keyword_in(prev_hi, expr.span.lo, blood.Keyword.Else) {
+                Option.Some(s) => s.lo,
+                Option.None => expr.span.lo,
+            }
+            parts.push(ctx.next_control_flow_sep(prev_hi, else_lo))
+            let cond_doc = fmt_expr(mut ctx, cond)
             ctx.arena.pair(ctx.arena.text("else if "), cond_doc)
         }
         let keep_same_line = if_cond_requires_same_line_brace(ctx.tree, cond)
@@ -1422,14 +1442,21 @@ priv fn fmt_if_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood
         } else {
             parts.push(ctx.attach_brace(header, then_doc, then_empty))
         }
+        let then_hi = ctx.tree.exprs[then_branch.index()].span.hi
         match else_branch {
             Option.None => break,
             Option.Some(eb) => {
                 if ctx.tree.exprs[eb.index()].kind is blood.SurfaceExprKind.If {
+                    prev_hi = then_hi
                     cur = eb
                     continue
                 }
-                parts.push(ctx.next_control_flow_sep())
+                let eb_lo = ctx.tree.exprs[eb.index()].span.lo
+                let else_lo = match ctx.find_keyword_in(then_hi, eb_lo, blood.Keyword.Else) {
+                    Option.Some(s) => s.lo,
+                    Option.None => eb_lo,
+                }
+                parts.push(ctx.next_control_flow_sep(then_hi, else_lo))
                 let eb_empty = is_empty_block_expr(ctx, eb)
                 let eb_doc = fmt_block(mut ctx, eb, ctx.force_brace_multiline())
                 parts.push(ctx.attach_brace(ctx.arena.text("else"), eb_doc, eb_empty))
