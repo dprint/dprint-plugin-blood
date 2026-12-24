@@ -1,0 +1,62 @@
+~~ contractsPosition: maintain ~~
+== preserves single-line vs next-line single contracts and breaks multiple contracts ==
+pub fn inline_ok(x: i64) -> i64 requires x >= 0 {
+    x
+}
+
+pub fn nextline_ok(x: i64) -> i64
+    requires x >= 0 {
+    x
+}
+
+pub fn two_clauses(a: i64, b: i64) -> i64 requires b != 0 ensures result >= 0 {
+    a / b
+}
+
+[expect]
+pub fn inline_ok(x: i64) -> i64 requires x >= 0 {
+    x
+}
+
+pub fn nextline_ok(x: i64) -> i64
+    requires x >= 0 {
+    x
+}
+
+pub fn two_clauses(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures result >= 0 {
+    a / b
+}
+
+== preserves comments around contract clauses under maintain ==
+pub fn div(a: i64, b: i64) -> i64
+    // divisor must be non-zero
+    requires b != 0 // nonzero
+    // result is non-negative
+    ensures result >= 0 // nonneg
+{
+    a / b
+}
+
+pub fn ready_check() -> i64
+    // must be ready
+    requires ready() {
+    1
+}
+
+[expect]
+pub fn div(a: i64, b: i64) -> i64
+    // divisor must be non-zero
+    requires b != 0 // nonzero
+    // result is non-negative
+    ensures result >= 0 // nonneg
+{
+    a / b
+}
+
+pub fn ready_check() -> i64
+    // must be ready
+    requires ready() {
+    1
+}

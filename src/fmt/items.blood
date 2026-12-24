@@ -192,7 +192,7 @@ pub fn fmt_item(
 
     match item.kind.clone() {
         blood.SurfaceItemKind.Fn { generics, params, ret, needs_row, fails_row, body } => {
-            let header = fmt_fn_header(
+            let (header, comment_before_body) = fmt_fn_header(
                 mut ctx,
                 vis,
                 item.name,
@@ -207,30 +207,35 @@ pub fn fmt_item(
                 item.contracts,
                 item.extern_binding,
                 item.span,
+                Option.Some(ctx.tree.exprs[body.index()].span.lo),
             )
             let is_empty = is_empty_block_expr(ctx, body)
             let body_doc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
-            parts.push(ctx.attach_brace(header, body_doc, is_empty))
+            if comment_before_body {
+                parts.push(ctx.arena.triple(header, ctx.arena.hard_line(), body_doc))
+            } else {
+                parts.push(ctx.attach_brace(header, body_doc, is_empty))
+            }
         },
         blood.SurfaceItemKind.Sig { generics, params, ret, needs_row, fails_row } => {
-            parts.push(
-                fmt_fn_header(
-                    mut ctx,
-                    vis,
-                    item.name,
-                    item.name_span,
-                    generics,
-                    params,
-                    ret,
-                    item.from_clause,
-                    item.from_braced,
-                    needs_row,
-                    fails_row,
-                    item.contracts,
-                    item.extern_binding,
-                    item.span,
-                ),
+            let (header, _) = fmt_fn_header(
+                mut ctx,
+                vis,
+                item.name,
+                item.name_span,
+                generics,
+                params,
+                ret,
+                item.from_clause,
+                item.from_braced,
+                needs_row,
+                fails_row,
+                item.contracts,
+                item.extern_binding,
+                item.span,
+                Option.None,
             )
+            parts.push(header)
             if item.intrinsic is Option.Some(iname) {
                 parts.push(ctx.arena.text_owned(" = @intrinsic(\"${iname}\")"))
             } else if item.extern_binding is Option.Some(sym) {
@@ -752,7 +757,8 @@ priv fn fmt_fn_header(
     contracts: Vec<blood.SurfaceContract>,
     extern_binding: Option<blood.SurfaceSymbol>,
     item_span: blood.TextSpan,
-) -> dprint.blood.doc.DocId {
+    body_lo: Option<u32>,
+) -> (dprint.blood.doc.DocId, bool) {
     let parts: Vec<dprint.blood.doc.DocId> = [
         vis,
         ctx.arena.text("fn "),
@@ -786,29 +792,183 @@ priv fn fmt_fn_header(
     }
     parts.push(fmt_fails_row(mut ctx, fails_row))
     if contracts.len() > 0u64 {
-        let first_c_lo = ctx.tree.exprs[contracts[0u64].cond.index()].span.lo
-        let kw_idx = ctx.token_index_at_or_after(first_c_lo)
-        let kw_on_new_line = kw_idx > 0u64 && ctx.tokens[kw_idx - 1u64].newline
-        let multiline_contracts = contracts.len() > 1u64 || kw_on_new_line
-        let c_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
-        for c in contracts {
-            let kw = if c.promise { "ensures " } else { "requires " }
-            let cdoc = ctx.arena.pair(ctx.arena.text(kw), fmt_expr(mut ctx, c.cond))
-            if multiline_contracts {
-                c_parts.push(ctx.arena.hard_line())
-                c_parts.push(cdoc)
-            } else {
-                c_parts.push(ctx.arena.text(" "))
-                c_parts.push(cdoc)
+        return fmt_fn_contracts(mut ctx, mut parts, contracts, body_lo, item_span.hi)
+    }
+    (ctx.arena.concat(parts), false)
+}
+
+priv fn fmt_fn_contracts(
+    mut ctx: FmtCtx,
+    mut header_parts: Vec<dprint.blood.doc.DocId>,
+    contracts: Vec<blood.SurfaceContract>,
+    body_lo: Option<u32>,
+    item_hi: u32,
+) -> (dprint.blood.doc.DocId, bool) {
+    let n = contracts.len()
+    let kw_indices: Vec<u64> = Vec.with_capacity<u64>(n)
+    for i in 0..n {
+        let c = contracts[i]
+        let cond_lo = ctx.tree.exprs[c.cond.index()].span.lo
+        kw_indices.push(find_contract_kw_idx(ctx, cond_lo, c.promise))
+    }
+
+    let first_kw_idx = kw_indices[0u64]
+    let first_kw_tok = ctx.tokens[first_kw_idx]
+    let sig_hi: u32 = if first_kw_idx > 0u64 {
+        ctx.tokens[first_kw_idx - 1u64].span.hi
+    } else { 0u32 }
+    let has_comments = false
+    if ctx.trailing_comment(sig_hi, first_kw_tok.span.lo) is Option.Some(tc) {
+        header_parts.push(tc)
+        has_comments = true
+    }
+
+    let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(n)
+    let docs: Vec<dprint.blood.doc.DocId> = Vec.with_capacity<dprint.blood.doc.DocId>(n)
+    let trails: Vec<Option<dprint.blood.doc.DocId>> = Vec.with_capacity<
+        Option<dprint.blood.doc.DocId>,
+    >(n)
+    let kw_los: Vec<u32> = Vec.with_capacity<u32>(n)
+
+    let prev_hi = sig_hi
+    for i in 0..n {
+        let c = contracts[i]
+        let kw_tok = ctx.tokens[kw_indices[i]]
+        let cond_sp = ctx.tree.exprs[c.cond.index()].span
+
+        let lead = ctx.leading_comments(kw_tok.span.lo, prev_hi, i > 0u64)
+        if lead.has_any { has_comments = true }
+
+        let kw_trail = ctx.trailing_comment(kw_tok.span.hi, cond_sp.lo)
+        let kw_lead = ctx.leading_comments(cond_sp.lo, kw_tok.span.hi, false)
+        let kw_has_comments = (kw_trail is Option.Some) || kw_lead.has_any
+        if kw_has_comments { has_comments = true }
+
+        let cond_doc = fmt_expr(mut ctx, c.cond)
+        let cdoc = if kw_has_comments {
+            let kw_word = if c.promise { "ensures" } else { "requires" }
+            let kp: Vec<dprint.blood.doc.DocId> = [ctx.arena.text(kw_word)]
+            if kw_trail is Option.Some(tc) { kp.push(tc) }
+            let body_p: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+            if kw_lead.has_any {
+                body_p.push(ctx.arena.hard_line())
+                for d in kw_lead.docs { body_p.push(d) }
             }
-        }
-        if multiline_contracts {
-            parts.push(ctx.arena.indent(ctx.arena.concat(c_parts)))
+            body_p.push(ctx.arena.hard_line())
+            body_p.push(cond_doc)
+            kp.push(ctx.arena.indent(ctx.arena.concat(body_p)))
+            ctx.arena.concat(kp)
         } else {
-            parts.push(ctx.arena.concat(c_parts))
+            let kw_sp = if c.promise { "ensures " } else { "requires " }
+            ctx.arena.pair(ctx.arena.text(kw_sp), cond_doc)
+        }
+
+        // leave trailing comments after a `Sig`'s final contract to the enclosing item/member formatter,
+        // except comments sitting before a newline-separated `;` inside `item_hi`
+        let trail: Option<dprint.blood.doc.DocId> = if i + 1u64 < n {
+            let next_kw_lo = ctx.tokens[kw_indices[i + 1u64]].span.lo
+            ctx.trailing_comment(cond_sp.hi, next_kw_lo)
+        } else if body_lo is Option.Some(blo) {
+            ctx.trailing_comment(cond_sp.hi, blo)
+        } else {
+            ctx.trailing_comment(cond_sp.hi, item_hi)
+        }
+        if trail is Option.Some && (i + 1u64 < n || body_lo is Option.Some) {
+            has_comments = true
+        }
+
+        leads.push(move lead)
+        docs.push(cdoc)
+        trails.push(trail)
+        kw_los.push(kw_tok.span.lo)
+        prev_hi = cond_sp.hi
+    }
+
+    let after_contracts: Option<LeadingComments> = match body_lo {
+        Option.Some(blo) => {
+            let ac = ctx.leading_comments(blo, prev_hi, true)
+            if ac.has_any {
+                has_comments = true
+                Option.Some(move ac)
+            } else {
+                Option.None
+            }
+        },
+        Option.None => Option.None,
+    }
+
+    let comment_before_body = (body_lo is Option.Some)
+        && ((trails[n - 1u64] is Option.Some) || (after_contracts is Option.Some))
+
+    let is_same_line = ctx.config.contracts_position is ContractsPosition.SameLine
+    let multiline_contracts = (ctx.config.contracts_position is ContractsPosition.NextLine)
+        || n > 1u64 || first_kw_tok.newline || has_comments
+
+    let c_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    for i in 0..n {
+        let lead = leads[i]
+        if lead.has_any {
+            let lead_starts_blank = lead.docs.len() > 0u64
+                && (ctx.arena.nodes[lead.docs[0u64].raw.to_u64()] is dprint.blood.doc.DocNode.BlankLine)
+            if !lead_starts_blank {
+                c_parts.push(ctx.arena.hard_line())
+            }
+            for d in lead.docs { c_parts.push(d) }
+            if !lead.ends_with_doc && ctx.lines.has_blank_line_between(lead.last_hi, kw_los[i]) {
+                c_parts.push(ctx.arena.blank_line())
+            } else {
+                c_parts.push(ctx.arena.hard_line())
+            }
+        } else if is_same_line {
+            c_parts.push(ctx.arena.line())
+        } else if multiline_contracts {
+            c_parts.push(ctx.arena.hard_line())
+        } else {
+            c_parts.push(ctx.arena.text(" "))
+        }
+        c_parts.push(docs[i])
+        if trails[i] is Option.Some(tc) {
+            c_parts.push(tc)
         }
     }
-    ctx.arena.concat(parts)
+
+    if after_contracts is Option.Some(ac) {
+        let ac_starts_blank = ac.docs.len() > 0u64
+            && (ctx.arena.nodes[ac.docs[0u64].raw.to_u64()] is dprint.blood.doc.DocNode.BlankLine)
+        if !ac_starts_blank {
+            c_parts.push(ctx.arena.hard_line())
+        }
+        for d in ac.docs { c_parts.push(d) }
+    }
+
+    let header_so_far = ctx.arena.concat(header_parts)
+    if is_same_line {
+        let doc = ctx.arena.group_with(
+            ctx.arena.pair(header_so_far, ctx.arena.indent(ctx.arena.concat(c_parts))),
+            has_comments,
+        )
+        return (doc, comment_before_body)
+    }
+    let contracts_doc = if multiline_contracts {
+        ctx.arena.indent(ctx.arena.concat(c_parts))
+    } else {
+        ctx.arena.concat(c_parts)
+    }
+    (ctx.arena.pair(header_so_far, contracts_doc), comment_before_body)
+}
+
+priv fn find_contract_kw_idx(ctx: FmtCtx, cond_lo: u32, is_ensures: bool) -> u64 {
+    let i = ctx.token_index_at_or_after(cond_lo)
+    while i > 0u64 {
+        i = i - 1u64
+        let k = ctx.tokens[i].kind
+        if is_ensures {
+            if k is blood.Tok.Keyword { k: blood.Keyword.Ensures } { return i }
+        } else {
+            if k is blood.Tok.Keyword { k: blood.Keyword.Requires } { return i }
+        }
+    }
+    0u64
 }
 
 priv fn fmt_param_list(
