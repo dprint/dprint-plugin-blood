@@ -211,9 +211,19 @@ priv fn fmt_flat_stmt(mut ctx: FmtCtx, st: FlatStmt) -> dprint.blood.doc.DocId {
             parts.push(fmt_expr(mut ctx, value))
             if !is_assert {
                 if otherwise is Option.Some(else_blk) {
+                    let val_hi = ctx.tree.exprs[value.index()].span.hi
+                    let else_blk_lo = ctx.tree.exprs[else_blk.index()].span.lo
+                    let else_lo = match ctx.find_keyword_in(
+                        val_hi,
+                        else_blk_lo,
+                        blood.Keyword.Else,
+                    ) {
+                        Option.Some(s) => s.lo,
+                        Option.None => else_blk_lo,
+                    }
+                    parts.push(ctx.next_control_flow_sep(val_hi, else_lo))
                     let is_empty = is_empty_block_expr(ctx, else_blk)
                     let blk_doc = fmt_block(mut ctx, else_blk, ctx.force_brace_multiline())
-                    parts.push(ctx.arena.text(" "))
                     parts.push(ctx.attach_brace(ctx.arena.text("else"), blk_doc, is_empty))
                 }
             }

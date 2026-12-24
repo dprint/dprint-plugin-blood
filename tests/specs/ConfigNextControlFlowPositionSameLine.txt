@@ -1,0 +1,93 @@
+~~ nextControlFlowPosition: sameLine ~~
+== explicit sameLine collapses next-line else and catch ==
+pub fn collapse(x: i64, xs: [i64], opt: Option<i64>) -> i64 {
+    let Option.Some(v) = opt
+    else {
+        return 0
+    }
+    if x > 0 {
+        1
+    }
+    else if x < 0 {
+        -1
+    }
+    else {
+        for item in xs {
+            if item == v { break item }
+        }
+        else {
+            try {
+                v
+            }
+            catch {
+                _ => 0,
+            }
+        }
+    }
+}
+
+[expect]
+pub fn collapse(x: i64, xs: [i64], opt: Option<i64>) -> i64 {
+    let Option.Some(v) = opt else {
+        return 0
+    }
+    if x > 0 {
+        1
+    } else if x < 0 {
+        -1
+    } else {
+        for item in xs {
+            if item == v { break item }
+        } else {
+            try {
+                v
+            } catch {
+                _ => 0,
+            }
+        }
+    }
+}
+
+== comments before else or catch still force a line break under sameLine ==
+pub fn comments_force_break(a: bool, x: i64, opt: Option<i64>) -> i64 {
+    let Option.Some(v) = opt // trailing
+    else { return 0 }
+    if a {
+        1
+    }
+    // comment before else if
+    else if check(x) {
+        2
+    } // trailing on brace
+    else {
+        try {
+            v
+        }
+        // comment before catch
+        catch {
+            _ => 0,
+        }
+    }
+}
+
+[expect]
+pub fn comments_force_break(a: bool, x: i64, opt: Option<i64>) -> i64 {
+    let Option.Some(v) = opt // trailing
+    else { return 0 }
+    if a {
+        1
+    }
+    // comment before else if
+    else if check(x) {
+        2
+    } // trailing on brace
+    else {
+        try {
+            v
+        }
+        // comment before catch
+        catch {
+            _ => 0,
+        }
+    }
+}
