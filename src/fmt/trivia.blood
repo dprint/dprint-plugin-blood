@@ -123,6 +123,24 @@ pub fn TriviaCursor.skip_before(mut tc: TriviaCursor, hi: u32) {
     }
 }
 
+/// Normalize a comment's raw source text, optionally ensuring a space after `//` or `///`.
+pub fn format_comment_text(src: str, sp: blood.TextSpan, force_space: bool) -> str {
+    let raw = comment_text(src, sp)
+    if !force_space { return raw }
+    let slashes: u64 = 0u64
+    while slashes < raw.len && raw.byte(slashes) == '/' {
+        slashes = slashes + 1u64
+    }
+    if slashes < 2u64 || slashes >= 4u64 || slashes >= raw.len {
+        return raw
+    }
+    let ch = raw.byte(slashes)
+    if ch == ' ' || ch == '\t' || is_comment_banner(raw, slashes) {
+        return raw
+    }
+    "${raw[0u64..slashes]} ${raw[slashes..raw.len]}"
+}
+
 /// Normalize a comment's raw source text by stripping trailing horizontal spaces and `\r`.
 pub fn comment_text(src: str, sp: blood.TextSpan) -> str {
     let lo = sp.lo.to_u64()
@@ -186,6 +204,7 @@ pub fn take_leading_comments(
     prev_end: u32,
     allow_leading_blank: bool,
     ignore_node_text: str,
+    force_space_after_slashes: bool,
 ) -> LeadingComments {
     let out: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
     let has_any = false
@@ -206,7 +225,7 @@ pub fn take_leading_comments(
             && lines.has_blank_line_between(prev_end, c.span.lo) {
             out.push(arena.blank_line())
         }
-        let text = comment_text(src, c.span)
+        let text = format_comment_text(src, c.span, force_space_after_slashes)
         out.push(arena.text_owned(move text))
         has_any = true
         ends_with_doc = c.kind is blood.TriviaKind.DocComment
@@ -234,15 +253,34 @@ pub fn take_trailing_comment(
     mut trivia: TriviaCursor,
     after_pos: u32,
     limit: u32,
+    force_space_after_slashes: bool,
 ) -> Option<dprint.blood.doc.DocId> {
     if trivia.idx >= trivia.comments.len() { return Option.None }
     let c = trivia.comments[trivia.idx]
     if c.span.lo >= limit || !(c.kind is blood.TriviaKind.LineComment) { return Option.None }
     if lines.line_of(after_pos) != lines.line_of(c.span.lo) { return Option.None }
     trivia.idx = trivia.idx + 1u64
-    let text = comment_text(src, c.span)
+    let text = format_comment_text(src, c.span, force_space_after_slashes)
     let suffix = arena.text_owned(" ${text}")
     Option.Some(arena.line_suffix(suffix))
+}
+
+priv fn is_comment_banner(raw: str, slashes: u64) -> bool {
+    let ch = raw.byte(slashes)
+    let is_banner_byte = ch == '-' || ch == '=' || ch == '*' || ch == '~' || ch == '#' || ch == '_'
+    if !is_banner_byte { return false }
+    let run: u64 = 1u64
+    while slashes + run < raw.len && raw.byte(slashes + run) == ch {
+        run = run + 1u64
+    }
+    if slashes == 3u64 {
+        // markdown doc lines can begin with `#` headings or `**`/`__`/`~~` emphasis
+        if ch == '#' { return false }
+        if ch == '*' || ch == '~' || ch == '_' { return run >= 3u64 }
+        return run >= 2u64
+    }
+    if ch == '#' || ch == '_' { return run >= 3u64 }
+    run >= 2u64
 }
 
 priv fn trim_ascii_ws(s: str) -> str {

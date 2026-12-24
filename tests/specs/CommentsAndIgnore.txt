@@ -99,3 +99,17 @@ pub   fn   keep_me( a:i64 )->i64{a+1}
 [expect]
 // dprint-ignore-file
 pub   fn   keep_me( a:i64 )->i64{a+1}
+
+== preserves unspaced comments by default ==
+///Adds two numbers.
+pub fn add(a: i64, b: i64) -> i64 {
+    //compute
+    a + b //trailing
+}
+
+[expect]
+///Adds two numbers.
+pub fn add(a: i64, b: i64) -> i64 {
+    //compute
+    a + b //trailing
+}
