@@ -64,9 +64,10 @@
     ]
   }, {
     "title": "Punctuation & Spacing",
-    "description": "Trailing commas and spacing inside single-line braced lists.",
+    "description": "Trailing commas, semicolons, and spacing inside single-line lists.",
     "properties": [
       "trailingCommas",
+      "semiColons",
       "spaceSurroundingProperties",
       "preferSingleLine"
     ]
@@ -307,6 +308,30 @@
           "pub struct Rect {",
           "    x: i64,",
           "    y: i64",
+          "}"
+        ]
+      }
+    },
+    "semiColons": {
+      "description": "Whether to emit optional semicolons on declarations and statements.",
+      "type": "string",
+      "default": "asi",
+      "oneOf": [{
+        "const": "asi",
+        "description": "Omits optional semicolons and emits them only where Blood grammar requires disambiguation."
+      }, {
+        "const": "prefer",
+        "description": "Emits trailing semicolons on `namespace`, `const`, `type`, `bundle`, signatures, and block statements (keeping value tail expressions semicolon-free)."
+      }],
+      "x-example": {
+        "input": [
+          "namespace demo",
+          "",
+          "pub const LIMIT: i64 = 10",
+          "",
+          "pub fn compute(x: i64) -> i64 {",
+          "    let y = x + LIMIT",
+          "    y * 2",
           "}"
         ]
       }

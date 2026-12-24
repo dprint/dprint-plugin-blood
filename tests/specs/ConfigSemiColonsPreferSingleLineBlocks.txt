@@ -1,0 +1,38 @@
+~~ semiColons: prefer, singleLineBlocks: prefer ~~
+== keeps semicolons on collapsed and overflowing statement-like blocks and brace closures ==
+pub fn check(mut x: i64, ok: bool) -> i64 {
+    if !ok {
+        return 0;
+    }
+    apply({ mut v =>
+        v = 1;
+    });
+    let inc = { v =>
+        v + 1
+    };
+    apply({ mut state: LongTypeA, mut core: LongTypeB, mut res: Option<u32> =>
+        res = state.attach(mut core, root_arg);
+    });
+    let q = quote {
+        xs.map { v =>
+            ..$stmts
+        }
+    };
+    let _ = q;
+    inc(x)
+}
+
+[expect]
+pub fn check(mut x: i64, ok: bool) -> i64 {
+    if !ok { return 0; }
+    apply({ mut v => v = 1; });
+    let inc = { v => v + 1 };
+    apply(
+        { mut state: LongTypeA, mut core: LongTypeB, mut res: Option<u32> =>
+            res = state.attach(mut core, root_arg);
+        },
+    );
+    let q = quote { xs.map { v => ..$stmts; } };
+    let _ = q;
+    inc(x)
+}
