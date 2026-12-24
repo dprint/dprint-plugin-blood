@@ -170,7 +170,12 @@ priv fn fmt_pat_braced_fields(
             if leads[i].has_any || trails[i] is Option.Some { must_break = true }
         }
         if ctx.flat_only { must_break = false }
-        let inner: Vec<dprint.blood.doc.DocId> = [ctx.arena.line()]
+        let pad_sep = if ctx.config.space_surrounding_properties {
+            ctx.arena.line()
+        } else {
+            ctx.arena.soft_line()
+        }
+        let inner: Vec<dprint.blood.doc.DocId> = [pad_sep]
         let pe = open_hi
         for i in 0..n {
             if i > 0u64 { inner.push(ctx.arena.line()) }
@@ -189,8 +194,13 @@ priv fn fmt_pat_braced_fields(
         }
         let _ = pe
         let ind = ctx.arena.indent(ctx.arena.concat(inner))
+        let close_sep = if ctx.config.space_surrounding_properties {
+            ctx.arena.line()
+        } else {
+            ctx.arena.soft_line()
+        }
         let body = ctx.arena.concat(
-            [ctx.arena.text("{"), ind, ctx.arena.line(), ctx.arena.text("}")],
+            [ctx.arena.text("{"), ind, close_sep, ctx.arena.text("}")],
         )
         return ctx.arena.group_with(body, must_break)
     }

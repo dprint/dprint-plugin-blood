@@ -368,8 +368,9 @@ pub fn FmtCtx.finish_comma_list(
     }
     if ctx.flat_only { must_break = false }
 
+    let effective_pad = pad_flat && ctx.config.space_surrounding_properties
     let inner: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
-    if pad_flat {
+    if effective_pad {
         inner.push(ctx.arena.line())
     } else {
         inner.push(ctx.arena.soft_line())
@@ -431,7 +432,7 @@ pub fn FmtCtx.finish_comma_list(
 
     let inner_doc = ctx.arena.concat(inner)
     let indented = ctx.arena.indent(inner_doc)
-    let close_sep = if pad_flat { ctx.arena.line() } else { ctx.arena.soft_line() }
+    let close_sep = if effective_pad { ctx.arena.line() } else { ctx.arena.soft_line() }
     let open = ctx.arena.text(open_str)
     let close = ctx.arena.text(close_str)
     let body = ctx.arena.concat([open, indented, close_sep, close])
