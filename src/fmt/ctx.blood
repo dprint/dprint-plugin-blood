@@ -1,6 +1,14 @@
 /// Shared formatter context, token lookup helpers, and generic delimited-list builders.
 namespace dprint.blood.fmt
 
+/// Parser lookahead context for disambiguating 1-element braced forms in `if`/`else if` conditions.
+@derive(Eq, Copy)
+pub enum IfCondMode {
+    None,
+    DirectExpr { prefer_fields: bool },
+    DirectPat { prefer_fields: bool },
+}
+
 /// Mutable formatting state threaded across all AST/trivia emitters for one file.
 pub struct FmtCtx {
     pub src: str,
@@ -14,6 +22,7 @@ pub struct FmtCtx {
     pub first_ns_span: Option<blood.TextSpan>,
     pub data_root: Option<blood.SurfaceExprId>,
     pub flat_only: bool,
+    pub if_cond_mode: IfCondMode,
 }
 
 pub fn FmtCtx.new(src: str, move parsed: blood.ParsedFile, config: FormatConfig) -> FmtCtx {
@@ -31,6 +40,7 @@ pub fn FmtCtx.new(src: str, move parsed: blood.ParsedFile, config: FormatConfig)
         first_ns_span: parsed.first_ns_span,
         data_root: parsed.data_root,
         flat_only: false,
+        if_cond_mode: IfCondMode.None,
     }
 }
 
@@ -62,6 +72,53 @@ pub fn FmtCtx.token_index_at_or_after(ctx: FmtCtx, pos: u32) -> u64 {
         }
     }
     lo
+}
+
+/// Kind of the first token at or after byte offset `pos`, or `Tok.End` at EOF.
+pub fn FmtCtx.next_token_kind_at(ctx: FmtCtx, pos: u32) -> blood.Tok {
+    let i = ctx.token_index_at_or_after(pos)
+    if i < ctx.tokens.len() { ctx.tokens[i].kind } else { blood.Tok.End }
+}
+
+/// Whether the parser's `if_cond_prefer_fields` lookahead holds for an `if` condition starting at `cond_lo`.
+pub fn FmtCtx.if_cond_prefers_fields(ctx: FmtCtx, cond_lo: u32) -> bool {
+    let start = ctx.token_index_at_or_after(cond_lo)
+    let n = ctx.tokens.len()
+    loop (i: u64 = start, depth: u64 = 0u64) {
+        if i >= n { break false }
+        let kind = ctx.tokens[i].kind
+        if kind is blood.Tok.End
+            || (kind is blood.Tok.Punct { p: blood.Punct.Semi } && depth == 0u64) {
+            break false
+        } else if kind is blood.Tok.Context { k: blood.ContextWord.Is } && depth == 0u64 {
+            break false
+        } else if kind is blood.Tok.Punct { p: blood.Punct.LBrace } && depth == 0u64 {
+            if i == start { break false }
+            let after_dot = i >= 2u64
+                && ctx.tokens[i - 2u64].kind is blood.Tok.Punct { p: blood.Punct.Dot }
+            let cannot_head = match ctx.tokens[i - 1u64].kind {
+                blood.Tok.Quoted
+                | blood.Tok.Bytes
+                | blood.Tok.CStr
+                | blood.Tok.Char
+                | blood.Tok.Punct { p: blood.Punct.RBracket | blood.Punct.Question } => true,
+                blood.Tok.Number
+                | blood.Tok.Keyword { k: blood.Keyword.True | blood.Keyword.False } => !after_dot,
+                _ => false,
+            }
+            break if cannot_head { false } else { brace_followed_by_is(ctx.tokens, i) }
+        } else if kind is blood.Tok.Punct {
+            p: blood.Punct.LParen | blood.Punct.LBracket | blood.Punct.LBrace,
+        } {
+            continue(i + 1u64, depth + 1u64)
+        } else if kind is blood.Tok.Punct {
+            p: blood.Punct.RParen | blood.Punct.RBracket | blood.Punct.RBrace,
+        } {
+            if depth == 0u64 { break false } else { continue(i + 1u64, depth - 1u64) }
+        } else {
+            continue(i + 1u64, depth)
+        }
+    }
 }
 
 /// Find the byte offset of the first token matching punctuation `p` within `[lo, hi)`.
@@ -395,9 +452,8 @@ pub fn FmtCtx.finish_comma_list(
         if i > 0u64 {
             if lead_starts_blank {
                 ()
-            } else if !lead.has_any && ctx.lines.has_blank_line_between(prev_hi, entry.lo)
-                && must_break {
-                inner.push(ctx.arena.blank_line())
+            } else if !lead.has_any && ctx.lines.has_blank_line_between(prev_hi, entry.lo) {
+                inner.push(ctx.arena.if_break(ctx.arena.blank_line(), ctx.arena.line()))
             } else {
                 inner.push(ctx.arena.line())
             }
@@ -450,6 +506,30 @@ pub fn FmtCtx.finish_comma_list(
 pub fn is_raw_ident_at(src: str, lo: u32) -> bool {
     let i = lo.to_u64()
     i + 2u64 <= src.len && src.byte(i) == 'r' && src.byte(i + 1u64) == '#'
+}
+
+priv fn brace_followed_by_is(tokens: Vec<blood.LexToken>, open: u64) -> bool {
+    let n = tokens.len()
+    if open >= n || !(tokens[open].kind is blood.Tok.Punct { p: blood.Punct.LBrace }) {
+        return false
+    }
+    loop (i: u64 = open + 1u64, d: u64 = 1u64) {
+        if i >= n { break false }
+        match tokens[i].kind {
+            blood.Tok.End => break false,
+            blood.Tok.Punct { p: blood.Punct.LBrace } => continue(i + 1u64, d + 1u64),
+            blood.Tok.Punct { p: blood.Punct.RBrace } => {
+                if d == 1u64 {
+                    let after = i + 1u64
+                    break after < n
+                        && (tokens[after].kind is blood.Tok.Context { k: blood.ContextWord.Is })
+                } else {
+                    continue(i + 1u64, d - 1u64)
+                }
+            },
+            _ => continue(i + 1u64, d),
+        }
+    }
 }
 
 priv fn slice_contains_rhash(src: str, lo: u32, hi: u32) -> bool {

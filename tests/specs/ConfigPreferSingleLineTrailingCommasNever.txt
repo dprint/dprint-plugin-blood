@@ -1,0 +1,56 @@
+~~ preferSingleLine: true, trailingCommas: never ~~
+== trailingCommas never keeps mandatory disambiguating commas in if conditions and 1-element tuples ==
+pub type Single = (
+    i64,
+)
+
+pub struct Config {
+    pub first_very_long_configuration_field_name: i64,
+    pub second_very_long_configuration_field_name: i64,
+
+    pub third_very_long_configuration_field_name: i64,
+}
+
+pub fn check(v: E, a: Option<i64>, x: i64, b: Bar, t: (i64,)) -> (i64,) {
+    let (
+        only,
+    ) = t
+    if v is E.A {
+        x,
+    } | E.B {
+        (only,)
+    } else if a is .None && Foo {
+        x,
+    } is Foo { x } {
+        (only,)
+    } else if Foo { x: 1 } is Foo { x: 1 } && Bar {
+        x,
+    } == b {
+        (only,)
+    } else {
+        (only,)
+    }
+}
+
+[expect]
+pub type Single = (i64,)
+
+pub struct Config {
+    pub first_very_long_configuration_field_name: i64,
+    pub second_very_long_configuration_field_name: i64,
+
+    pub third_very_long_configuration_field_name: i64
+}
+
+pub fn check(v: E, a: Option<i64>, x: i64, b: Bar, t: (i64,)) -> (i64,) {
+    let (only,) = t
+    if v is E.A { x, } | E.B {
+        (only,)
+    } else if a is .None && Foo { x, } is Foo { x } {
+        (only,)
+    } else if Foo { x: 1 } is Foo { x: 1 } && Bar { x, } == b {
+        (only,)
+    } else {
+        (only,)
+    }
+}
