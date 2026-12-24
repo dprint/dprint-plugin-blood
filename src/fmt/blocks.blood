@@ -90,21 +90,7 @@ pub fn fmt_block(
 
     if is_single_tail {
         let FlatStmt.Expr { id: tail_id } = stmts[0u64] else { return ctx.arena.text("{}") }
-        let tail_doc = fmt_expr(mut ctx, tail_id)
-        // `..$stmts` in a single-line block requires a terminating `;` per `parse_brace_rest`
-        let is_splice_list = ctx.tree.exprs[tail_id.index()].kind is blood.SurfaceExprKind.SpliceList
-        let tail_full = if is_splice_list {
-            let semi = if ctx.prefer_semi() {
-                ctx.arena.text(";")
-            } else {
-                ctx.arena.if_break(dprint.blood.doc.EMPTY_DOC, ctx.arena.text(";"))
-            }
-            ctx.arena.pair(tail_doc, semi)
-        } else if ctx.prefer_semi() && !ctx.flat_only && expr_is_stmt_like(ctx.tree, tail_id) {
-            ctx.arena.pair(tail_doc, ctx.arena.text(";"))
-        } else {
-            tail_doc
-        }
+        let tail_full = fmt_single_block_tail(mut ctx, tail_id)
         let inner = ctx.arena.indent(ctx.arena.pair(ctx.arena.line(), tail_full))
         let body = ctx.arena.concat(
             [ctx.arena.text("{"), inner, ctx.arena.line(), ctx.arena.text("}")],
@@ -127,8 +113,8 @@ pub fn allow_single_line_block(ctx: FmtCtx, inner_lo: u32, close_lo: u32) -> boo
     }
 }
 
-/// Format a single-expression block or brace closure tail, emitting the `;` required
-/// by `parse_brace_rest` when a `..$stmts` splice stays on one line.
+/// Format a single-expression block or brace closure tail, emitting a `;` when required
+/// for single-line `..$stmts` splices or when `semiColons: "prefer"` applies.
 pub fn fmt_single_block_tail(
     mut ctx: FmtCtx,
     tail_id: blood.SurfaceExprId,
@@ -136,8 +122,14 @@ pub fn fmt_single_block_tail(
     let tail_doc = fmt_expr(mut ctx, tail_id)
     // `..$stmts` in a single-line block or brace closure requires a terminating `;` per `parse_brace_rest`
     if ctx.tree.exprs[tail_id.index()].kind is blood.SurfaceExprKind.SpliceList {
-        let flat_semi = ctx.arena.if_break(dprint.blood.doc.EMPTY_DOC, ctx.arena.text(";"))
-        ctx.arena.pair(tail_doc, flat_semi)
+        let semi = if ctx.prefer_semi() {
+            ctx.arena.text(";")
+        } else {
+            ctx.arena.if_break(dprint.blood.doc.EMPTY_DOC, ctx.arena.text(";"))
+        }
+        ctx.arena.pair(tail_doc, semi)
+    } else if ctx.prefer_semi() && !ctx.flat_only && expr_is_stmt_like(ctx.tree, tail_id) {
+        ctx.arena.pair(tail_doc, ctx.arena.text(";"))
     } else {
         tail_doc
     }
@@ -223,6 +215,29 @@ pub fn fmt_stmt_list(
     }
 
     ctx.arena.concat(parts)
+}
+
+/// Whether an expression ends syntactically with a braced block (so `semiColons: "prefer"` omits `;`).
+pub fn expr_ends_in_block(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
+    let raw = id.index().to_u32()
+    if tree.notes.expr_parens.lookup(raw) is Option.Some { return false }
+    if tree.notes.postfix_catches.lookup(raw) is Option.Some { return false }
+    if tree.notes.compound_assigns.lookup(raw) is Option.Some { return false }
+    match tree.exprs[id.index()].kind {
+        blood.SurfaceExprKind.Block { .. }
+        | blood.SurfaceExprKind.If { .. }
+        | blood.SurfaceExprKind.Match { .. }
+        | blood.SurfaceExprKind.QuoteMatch { .. }
+        | blood.SurfaceExprKind.Try { .. }
+        | blood.SurfaceExprKind.For { .. }
+        | blood.SurfaceExprKind.TailLoop { .. }
+        | blood.SurfaceExprKind.While { .. }
+        | blood.SurfaceExprKind.Scope { .. }
+        | blood.SurfaceExprKind.Fork { .. }
+        | blood.SurfaceExprKind.WithTimeout { .. }
+        | blood.SurfaceExprKind.Provide { .. } => true,
+        _ => false,
+    }
 }
 
 priv fn fmt_flat_stmt(mut ctx: FmtCtx, st: FlatStmt) -> dprint.blood.doc.DocId {
@@ -381,29 +396,6 @@ priv fn stmt_ignore_end(ctx: FmtCtx, shi: u32, limit: u32) -> u32 {
         }
     }
     shi
-}
-
-/// Whether an expression ends syntactically with a braced block (so `semiColons: "prefer"` omits `;`).
-pub fn expr_ends_in_block(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
-    let raw = id.index().to_u32()
-    if tree.notes.expr_parens.lookup(raw) is Option.Some { return false }
-    if tree.notes.postfix_catches.lookup(raw) is Option.Some { return false }
-    if tree.notes.compound_assigns.lookup(raw) is Option.Some { return false }
-    match tree.exprs[id.index()].kind {
-        blood.SurfaceExprKind.Block { .. }
-        | blood.SurfaceExprKind.If { .. }
-        | blood.SurfaceExprKind.Match { .. }
-        | blood.SurfaceExprKind.QuoteMatch { .. }
-        | blood.SurfaceExprKind.Try { .. }
-        | blood.SurfaceExprKind.For { .. }
-        | blood.SurfaceExprKind.TailLoop { .. }
-        | blood.SurfaceExprKind.While { .. }
-        | blood.SurfaceExprKind.Scope { .. }
-        | blood.SurfaceExprKind.Fork { .. }
-        | blood.SurfaceExprKind.WithTimeout { .. }
-        | blood.SurfaceExprKind.Provide { .. } => true,
-        _ => false,
-    }
 }
 
 priv fn expr_is_stmt_like(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
