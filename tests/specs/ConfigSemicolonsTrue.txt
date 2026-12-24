@@ -1,0 +1,30 @@
+~~ semicolons: true ~~
+== boolean true behaves identically to prefer ==
+namespace demo
+
+pub const LIMIT: i64 = 10
+pub type Score = i64
+
+pub fn compute(mut x: i64, ok: bool) -> i64 {
+    let a = x + LIMIT
+    if !ok {
+        return 0
+    }
+    x = a + 1
+    x * 2
+}
+
+[expect]
+namespace demo;
+
+pub const LIMIT: i64 = 10;
+pub type Score = i64;
+
+pub fn compute(mut x: i64, ok: bool) -> i64 {
+    let a = x + LIMIT;
+    if !ok {
+        return 0;
+    }
+    x = a + 1;
+    x * 2
+}

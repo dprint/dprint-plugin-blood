@@ -114,7 +114,7 @@ pub fn allow_single_line_block(ctx: FmtCtx, inner_lo: u32, close_lo: u32) -> boo
 }
 
 /// Format a single-expression block or brace closure tail, emitting a `;` when required
-/// for single-line `..$stmts` splices or when `semiColons: "prefer"` applies.
+/// for single-line `..$stmts` splices or when `semicolons: true` (`"prefer"`) applies.
 pub fn fmt_single_block_tail(
     mut ctx: FmtCtx,
     tail_id: blood.SurfaceExprId,
@@ -217,7 +217,7 @@ pub fn fmt_stmt_list(
     ctx.arena.concat(parts)
 }
 
-/// Whether an expression ends syntactically with a braced block (so `semiColons: "prefer"` omits `;`).
+/// Whether an expression ends syntactically with a braced block (so `semicolons: true` omits `;`).
 pub fn expr_ends_in_block(tree: blood.Surface, id: blood.SurfaceExprId) -> bool {
     let raw = id.index().to_u32()
     if tree.notes.expr_parens.lookup(raw) is Option.Some { return false }

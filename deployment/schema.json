@@ -69,7 +69,7 @@
     "description": "Trailing commas, semicolons, and spacing inside single-line lists.",
     "properties": [
       "trailingCommas",
-      "semiColons",
+      "semicolons",
       "spaceSurroundingProperties",
       "preferSingleLine"
     ]
@@ -362,16 +362,21 @@
         ]
       }
     },
-    "semiColons": {
+    "semicolons": {
       "description": "Whether to emit optional semicolons on declarations and statements.",
-      "type": "string",
-      "default": "asi",
+      "default": false,
       "oneOf": [{
-        "const": "asi",
+        "const": false,
         "description": "Omits optional semicolons and emits them only where Blood grammar requires disambiguation."
       }, {
-        "const": "prefer",
+        "const": true,
         "description": "Emits trailing semicolons on `namespace`, `const`, `type`, `bundle`, signatures, and block statements (keeping value tail expressions semicolon-free)."
+      }, {
+        "const": "asi",
+        "description": "Alias for `false`."
+      }, {
+        "const": "prefer",
+        "description": "Alias for `true`."
       }],
       "x-example": {
         "input": [

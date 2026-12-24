@@ -16,7 +16,7 @@ pub enum TrailingCommas {
 }
 
 @derive(Eq, Copy)
-pub enum SemiColons {
+pub enum Semicolons {
     Asi,
     Prefer,
 }
@@ -76,7 +76,7 @@ pub struct FormatConfig {
     pub space_surrounding_properties: bool = true,
     pub prefer_single_line: bool = false,
     pub trailing_commas: TrailingCommas = TrailingCommas.OnlyMultiLine,
-    pub semi_colons: SemiColons = SemiColons.Asi,
+    pub semicolons: Semicolons = Semicolons.Asi,
     pub comment_line_force_space_after_slashes: bool = false,
     pub ignore_node_comment_text: str = "dprint-ignore",
     pub ignore_file_comment_text: str = "dprint-ignore-file",
@@ -159,7 +159,7 @@ pub fn resolve_config_values(
         space_surrounding_properties: true,
         prefer_single_line: false,
         trailing_commas: TrailingCommas.OnlyMultiLine,
-        semi_colons: SemiColons.Asi,
+        semicolons: Semicolons.Asi,
         comment_line_force_space_after_slashes: false,
         ignore_node_comment_text: "dprint-ignore",
         ignore_file_comment_text: "dprint-ignore-file",
@@ -276,13 +276,13 @@ pub fn resolve_config_values(
                     "Found invalid value for 'trailingCommas'. Expected 'never', 'always', or 'onlyMultiLine'.",
                 ),
             }
-        } else if key == "semiColons" {
-            match parse_semi_colons_value(val) {
-                Option.Some(v) => cfg.semi_colons = v,
+        } else if key == "semicolons" {
+            match parse_semicolons_value(val) {
+                Option.Some(v) => cfg.semicolons = v,
                 Option.None => push_diag(
                     mut diags,
                     key,
-                    "Found invalid value for 'semiColons'. Expected 'asi' or 'prefer'.",
+                    "Found invalid value for 'semicolons'. Expected false, true, 'asi', or 'prefer'.",
                 ),
             }
         } else if key == "commentLine.forceSpaceAfterSlashes" {
@@ -335,8 +335,7 @@ pub fn encode_config_json(cfg: FormatConfig) -> str {
     w.field_bool("preferSingleLine", cfg.prefer_single_line)
     w.key("trailingCommas")
     w.str(trailing_commas_str(cfg.trailing_commas))
-    w.key("semiColons")
-    w.str(semi_colons_str(cfg.semi_colons))
+    w.field_bool("semicolons", cfg.semicolons is Semicolons.Prefer)
     w.field_bool(
         "commentLine.forceSpaceAfterSlashes",
         cfg.comment_line_force_space_after_slashes,
@@ -423,13 +422,6 @@ priv fn trailing_commas_str(tc: TrailingCommas) -> str {
         TrailingCommas.Never => "never",
         TrailingCommas.Always => "always",
         TrailingCommas.OnlyMultiLine => "onlyMultiLine",
-    }
-}
-
-priv fn semi_colons_str(sc: SemiColons) -> str {
-    match sc {
-        SemiColons.Asi => "asi",
-        SemiColons.Prefer => "prefer",
     }
 }
 
@@ -613,14 +605,21 @@ priv fn parse_trailing_commas_value(v: std.json.Value) -> Option<TrailingCommas>
     }
 }
 
-priv fn parse_semi_colons_value(v: std.json.Value) -> Option<SemiColons> {
-    let Option.Some(s) = v.as_str() else { return Option.None }
-    if s == "asi" {
-        Option.Some(SemiColons.Asi)
-    } else if s == "prefer" {
-        Option.Some(SemiColons.Prefer)
-    } else {
-        Option.None
+priv fn parse_semicolons_value(v: std.json.Value) -> Option<Semicolons> {
+    match v {
+        std.json.Value.Bool { value } => {
+            if value { Option.Some(Semicolons.Prefer) } else { Option.Some(Semicolons.Asi) }
+        },
+        std.json.Value.Str { value } => {
+            if value == "asi" || value == "false" {
+                Option.Some(Semicolons.Asi)
+            } else if value == "prefer" || value == "true" {
+                Option.Some(Semicolons.Prefer)
+            } else {
+                Option.None
+            }
+        },
+        _ => Option.None,
     }
 }
 

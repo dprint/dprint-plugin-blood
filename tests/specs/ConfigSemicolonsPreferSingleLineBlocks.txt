@@ -1,4 +1,4 @@
-~~ semiColons: prefer, singleLineBlocks: prefer ~~
+~~ semicolons: prefer, singleLineBlocks: prefer ~~
 == keeps semicolons on collapsed and overflowing statement-like blocks and brace closures ==
 pub fn check(mut x: i64, ok: bool) -> i64 {
     if !ok {

@@ -1,4 +1,4 @@
-~~ semiColons: prefer ~~
+~~ semicolons: prefer ~~
 == emits trailing semicolons on declarations and statements while keeping value tails clean ==
 namespace demo
 

@@ -1,4 +1,4 @@
-~~ contractsPosition: sameLine, bracePosition: nextLine, semiColons: prefer ~~
+~~ contractsPosition: sameLine, bracePosition: nextLine, semicolons: prefer ~~
 == combines sameLine contracts with nextLine braces and prefer semicolons ==
 pub fn div(a: i64, b: i64) -> i64
     requires b != 0
