@@ -80,11 +80,7 @@ pub fn fmt_block(
         return ctx.empty_delimited("{", "}", open_hi, close_lo)
     }
 
-    let allow_single = match ctx.config.single_line_blocks {
-        SingleLineBlocks.Never => ctx.flat_only,
-        SingleLineBlocks.Maintain => !slice_has_newline(ctx.src, open_hi, close_lo),
-        SingleLineBlocks.Prefer => true,
-    }
+    let allow_single = allow_single_line_block(ctx, open_hi, close_lo)
     let is_single_tail = stmts.len() == 1u64 && !force_multiline && allow_single
         && !ctx.trivia.has_before(close_lo)
         && (match stmts[0u64] {
@@ -94,15 +90,7 @@ pub fn fmt_block(
 
     if is_single_tail {
         let FlatStmt.Expr { id: tail_id } = stmts[0u64] else { return ctx.arena.text("{}") }
-        let tail_doc = fmt_expr(mut ctx, tail_id)
-        // `..$stmts` in a single-line block requires a terminating `;` per `parse_brace_rest`
-        let is_splice_list = ctx.tree.exprs[tail_id.index()].kind is blood.SurfaceExprKind.SpliceList
-        let tail_full = if is_splice_list {
-            let flat_semi = ctx.arena.if_break(dprint.blood.doc.EMPTY_DOC, ctx.arena.text(";"))
-            ctx.arena.pair(tail_doc, flat_semi)
-        } else {
-            tail_doc
-        }
+        let tail_full = fmt_single_block_tail(mut ctx, tail_id)
         let inner = ctx.arena.indent(ctx.arena.pair(ctx.arena.line(), tail_full))
         let body = ctx.arena.concat(
             [ctx.arena.text("{"), inner, ctx.arena.line(), ctx.arena.text("}")],
@@ -113,6 +101,32 @@ pub fn fmt_block(
     let inner = fmt_stmt_list(mut ctx, stmts, open_hi, close_lo, true)
     let indented = ctx.arena.indent(inner)
     ctx.arena.concat([ctx.arena.text("{"), indented, ctx.arena.hard_line(), ctx.arena.text("}")])
+}
+
+/// Whether `singleLineBlocks` permits formatting a single-expression block or brace closure on one line.
+pub fn allow_single_line_block(ctx: FmtCtx, inner_lo: u32, close_lo: u32) -> bool {
+    if ctx.flat_only { return true }
+    match ctx.config.single_line_blocks {
+        SingleLineBlocks.Never => false,
+        SingleLineBlocks.Maintain => !slice_has_newline(ctx.src, inner_lo, close_lo),
+        SingleLineBlocks.Prefer => true,
+    }
+}
+
+/// Format a single-expression block or brace closure tail, emitting the `;` required
+/// by `parse_brace_rest` when a `..$stmts` splice stays on one line.
+pub fn fmt_single_block_tail(
+    mut ctx: FmtCtx,
+    tail_id: blood.SurfaceExprId,
+) -> dprint.blood.doc.DocId {
+    let tail_doc = fmt_expr(mut ctx, tail_id)
+    // `..$stmts` in a single-line block or brace closure requires a terminating `;` per `parse_brace_rest`
+    if ctx.tree.exprs[tail_id.index()].kind is blood.SurfaceExprKind.SpliceList {
+        let flat_semi = ctx.arena.if_break(dprint.blood.doc.EMPTY_DOC, ctx.arena.text(";"))
+        ctx.arena.pair(tail_doc, flat_semi)
+    } else {
+        tail_doc
+    }
 }
 
 /// Format statements inside a block or brace closure body starting after `open_hi` and ending before `close_lo`.

@@ -1616,12 +1616,8 @@ priv fn fmt_brace_closure(
     }
 
     // check newline strictly between `=>` and `}` so wrapped headers stay idempotent
-    let allow_single = match ctx.config.single_line_blocks {
-        SingleLineBlocks.Never => ctx.flat_only,
-        SingleLineBlocks.Maintain => !slice_has_newline(ctx.src, arrow_hi, close_lo),
-        SingleLineBlocks.Prefer => true,
-    }
-    let body_has_comments = ctx.trivia.has_in(arrow_hi, close_lo)
+    let allow_single = allow_single_line_block(ctx, arrow_hi, close_lo)
+    let body_has_comments = ctx.trivia.has_before(close_lo)
     let can_flat = stmts.len() == 1u64 && allow_single && !body_has_comments
         && (stmts[0u64] is FlatStmt.Expr)
 
@@ -1629,8 +1625,8 @@ priv fn fmt_brace_closure(
         let FlatStmt.Expr { id: tail_id } = stmts[0u64] else {
             return ctx.arena.pair(header, ctx.arena.text(" }"))
         }
-        let tail_doc = fmt_expr(mut ctx, tail_id)
-        let ind = ctx.arena.indent(ctx.arena.pair(ctx.arena.line(), tail_doc))
+        let tail_full = fmt_single_block_tail(mut ctx, tail_id)
+        let ind = ctx.arena.indent(ctx.arena.pair(ctx.arena.line(), tail_full))
         return ctx.arena.group(
             ctx.arena.concat([header, ind, ctx.arena.line(), ctx.arena.text("}")]),
         )
