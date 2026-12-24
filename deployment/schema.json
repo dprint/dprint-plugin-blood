@@ -54,6 +54,12 @@
       "nextControlFlowPosition"
     ]
   }, {
+    "title": "Expressions",
+    "description": "Wrapping and operator placement for expressions.",
+    "properties": [
+      "operatorPosition"
+    ]
+  }, {
     "title": "Punctuation",
     "description": "Whether to use trailing commas in comma-separated lists.",
     "properties": [
@@ -155,6 +161,31 @@
           "    } else {",
           "        0",
           "    }",
+          "}"
+        ]
+      }
+    },
+    "operatorPosition": {
+      "description": "Where to place binary operators when a binary expression wraps across lines.",
+      "type": "string",
+      "default": "nextLine",
+      "oneOf": [{
+        "const": "nextLine",
+        "description": "Places the operator at the start of the next line."
+      }, {
+        "const": "sameLine",
+        "description": "Places the operator at the end of the current line."
+      }],
+      "x-example": {
+        "input": [
+          "pub fn sum(",
+          "    first_computed_value: i64,",
+          "    second_computed_value: i64,",
+          "    third_computed_value: i64,",
+          "    fourth_computed_value: i64,",
+          "    fifth_computed_value: i64,",
+          ") -> i64 {",
+          "    first_computed_value + second_computed_value + third_computed_value + fourth_computed_value + fifth_computed_value",
           "}"
         ]
       }
