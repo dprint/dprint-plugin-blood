@@ -1,0 +1,45 @@
+~~ memberExpression.linePerExpression: false, lineWidth: 45 ~~
+== false keeps long single-line chains unbroken before dot ==
+pub fn single_line(items: Vec<i64>, a: A) -> i64 fails { E } {
+    let x = items.iter().filter(|x| x > 0).map(|x| x * 2).sum()
+    let y = a.step_one()?.step_two()?.step_three()?
+    x + y
+}
+
+[expect]
+pub fn single_line(
+    items: Vec<i64>,
+    a: A,
+) -> i64 fails { E } {
+    let x = items.iter().filter(
+        |x| x > 0,
+    ).map(|x| x * 2).sum()
+    let y = a.step_one()?.step_two()?.step_three()?
+    x + y
+}
+
+== false preserves explicit breaks including raw uppercase members and field receivers ==
+pub fn pre_broken(items: Foo, obj: Bar) {
+    let a = items
+        .r#Some(1)
+        .map(|x| x + 1)
+    let b = items
+        .r#Some
+    let c = obj.items
+        .iter()
+        .map(|x| x + 1)
+    let _ = (a, b, c)
+}
+
+[expect]
+pub fn pre_broken(items: Foo, obj: Bar) {
+    let a = items
+        .r#Some(1)
+        .map(|x| x + 1)
+    let b = items
+        .r#Some
+    let c = obj.items
+        .iter()
+        .map(|x| x + 1)
+    let _ = (a, b, c)
+}
