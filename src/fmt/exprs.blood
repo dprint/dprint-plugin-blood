@@ -196,46 +196,15 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
         blood.SurfaceExprKind.Binary { .. } => {
             fmt_binary_chain(mut ctx, id)
         },
-        blood.SurfaceExprKind.Field { base, name } => {
-            fmt_member_or_chain(mut ctx, id, base, name, sp)
+        blood.SurfaceExprKind.Field { .. }
+        | blood.SurfaceExprKind.DotCall { .. }
+        | blood.SurfaceExprKind.Index { .. }
+        | blood.SurfaceExprKind.ByteSlice { .. }
+        | blood.SurfaceExprKind.Propagate { .. } => {
+            fmt_member_chain(mut ctx, id)
         },
         blood.SurfaceExprKind.Call { callee, type_args, args } => {
             fmt_call(mut ctx, raw_id, callee, type_args, args, sp)
-        },
-        blood.SurfaceExprKind.DotCall { .. } => {
-            fmt_dot_chain(mut ctx, id)
-        },
-        blood.SurfaceExprKind.Index { base, index } => {
-            // recover original un-hoisted index expression when inside compound assignment
-            let real_index = ctx.tree.notes.hoisted_indices.lookup(raw_id) ?? index
-            let bdoc = fmt_expr(mut ctx, base)
-            let idoc = fmt_expr(mut ctx, real_index)
-            // never break before `[`
-            ctx.arena.concat([bdoc, ctx.arena.text("["), idoc, ctx.arena.text("]")])
-        },
-        blood.SurfaceExprKind.ByteSlice { base, lo, hi } => {
-            let bdoc = fmt_expr(mut ctx, base)
-            let parts: Vec<dprint.blood.doc.DocId> = [bdoc, ctx.arena.text("[")]
-            if lo is Option.Some(lo_id) {
-                parts.push(fmt_expr(mut ctx, lo_id))
-            }
-            match hi {
-                Option.Some(hi_id) => {
-                    match ctx.tree.notes.inclusive_slice_his.lookup(hi_id.index().to_u32()) {
-                        Option.Some(orig_hi) => {
-                            parts.push(ctx.arena.text("..="))
-                            parts.push(fmt_expr(mut ctx, orig_hi))
-                        },
-                        Option.None => {
-                            parts.push(ctx.arena.text(".."))
-                            parts.push(fmt_expr(mut ctx, hi_id))
-                        },
-                    }
-                },
-                Option.None => parts.push(ctx.arena.text("..")),
-            }
-            parts.push(ctx.arena.text("]"))
-            ctx.arena.concat(parts)
         },
         blood.SurfaceExprKind.Is { value, pat } => {
             let vdoc = fmt_expr(mut ctx, value)
@@ -331,9 +300,6 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
         },
         blood.SurfaceExprKind.Construct { head, fields, update } => {
             fmt_construct(mut ctx, head, fields, update, sp)
-        },
-        blood.SurfaceExprKind.Propagate { operand } => {
-            ctx.arena.pair(fmt_expr(mut ctx, operand), ctx.arena.text("?"))
         },
         blood.SurfaceExprKind.Fail { value } => {
             // required space after `fail` (especially before `.Variant`)
@@ -947,122 +913,389 @@ priv fn collect_binary_chain(
     }
 }
 
-/// Format a field access (`a.b`), never breaking before `.Upper`/`.String`/`.Substring`.
-priv fn fmt_member_or_chain(
-    mut ctx: FmtCtx,
+priv struct MemberStepInfo {
     id: blood.SurfaceExprId,
-    base: blood.SurfaceExprId,
-    name: str,
-    sp: blood.TextSpan,
-) -> dprint.blood.doc.DocId {
-    let _ = id
-    let bdoc = fmt_expr(mut ctx, base)
-    let bsp = ctx.tree.exprs[base.index()].span
-    let mdoc = ctx.member_ident_doc(name, bsp.hi + 1u32)
-    let can_break = member_can_break_before_dot(name, ctx.src, bsp.hi + 1u32)
-    let had_nl = slice_has_newline(ctx.src, bsp.hi, sp.hi)
-    if can_break && had_nl && !ctx.flat_only {
-        let dot_member = ctx.arena.indent(
-            ctx.arena.concat([ctx.arena.hard_line(), ctx.arena.text("."), mdoc]),
-        )
-        ctx.arena.pair(bdoc, dot_member)
-    } else {
-        ctx.arena.triple(bdoc, ctx.arena.text("."), mdoc)
-    }
+    is_field: bool,
+    is_dot: bool,
+    lex_can_break: bool,
+    dot_lo: u32,
+    dot_hi: u32,
+    member_lo: u32,
+    member_hi: u32,
+    had_nl: bool,
 }
 
-/// Format a `.method(...)` call chain, preserving explicit multi-line fluent chains
-/// while never breaking before uppercase member names (`Option.Some(...)`).
-priv fn fmt_dot_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
-    let steps: Vec<blood.SurfaceExprId> = Vec.new<blood.SurfaceExprId>()
+/// Format a postfix member/call chain (`.field`, `.method(...)`, `?`, `[i]`, `[lo..hi]`),
+/// preserving Blood's newline-before-dot grammar rules (uppercase members, `.String`/`.Substring`,
+/// postfix `?`, and `[` never break onto a new line).
+priv fn fmt_member_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
+    let rev_steps: Vec<blood.SurfaceExprId> = Vec.new<blood.SurfaceExprId>()
     let cur = root
     loop {
         let raw = cur.index().to_u32()
-        if steps.len() > 0u64 && ctx.tree.notes.expr_parens.lookup(raw) is Option.Some { break }
-        if ctx.tree.exprs[cur.index()].kind is blood.SurfaceExprKind.DotCall { recv, .. } {
-            steps.push(cur)
-            cur = recv
-            continue
+        if rev_steps.len() > 0u64 && ctx.tree.notes.expr_parens.lookup(raw) is Option.Some { break }
+        match ctx.tree.exprs[cur.index()].kind {
+            blood.SurfaceExprKind.DotCall { recv, .. } => {
+                rev_steps.push(cur)
+                cur = recv
+                continue
+            },
+            blood.SurfaceExprKind.Field { base, .. }
+            | blood.SurfaceExprKind.Index { base, .. }
+            | blood.SurfaceExprKind.ByteSlice { base, .. } => {
+                rev_steps.push(cur)
+                cur = base
+                continue
+            },
+            blood.SurfaceExprKind.Propagate { operand } => {
+                rev_steps.push(cur)
+                cur = operand
+                continue
+            },
+            _ => break,
         }
-        break
     }
 
-    let base_doc = fmt_expr(mut ctx, cur)
-    let parts: Vec<dprint.blood.doc.DocId> = [base_doc]
-    let force_chain_break = false
+    let n = rev_steps.len()
+    let infos: Vec<MemberStepInfo> = Vec.with_capacity<MemberStepInfo>(n)
+    let scan_prev_hi = ctx.tree.exprs[cur.index()].span.hi
+    let k = n
+    while k > 0u64 {
+        k = k - 1u64
+        let step_id = rev_steps[k]
+        let step_sp = ctx.tree.exprs[step_id.index()].span
+        match ctx.tree.exprs[step_id.index()].kind {
+            blood.SurfaceExprKind.DotCall { member, member_hi, .. } => {
+                let dot_sp = find_dot_span(ctx, scan_prev_hi, member_hi)
+                let mtok = find_member_tok_span(ctx, dot_sp.hi, member_hi)
+                let can = member_can_break_before_dot(ctx, member, mtok.lo)
+                let had_nl = slice_has_newline(ctx.src, scan_prev_hi, member_hi)
+                infos.push(
+                    MemberStepInfo {
+                        id: step_id,
+                        is_field: false,
+                        is_dot: true,
+                        lex_can_break: can,
+                        dot_lo: dot_sp.lo,
+                        dot_hi: dot_sp.hi,
+                        member_lo: mtok.lo,
+                        member_hi,
+                        had_nl,
+                    },
+                )
+                scan_prev_hi = step_sp.hi
+            },
+            blood.SurfaceExprKind.Field { name, .. } => {
+                let dot_sp = find_dot_span(ctx, scan_prev_hi, step_sp.hi)
+                let mtok = find_member_tok_span(ctx, dot_sp.hi, step_sp.hi)
+                let can = member_can_break_before_dot(ctx, name, mtok.lo)
+                let had_nl = slice_has_newline(ctx.src, scan_prev_hi, mtok.hi)
+                infos.push(
+                    MemberStepInfo {
+                        id: step_id,
+                        is_field: true,
+                        is_dot: true,
+                        lex_can_break: can,
+                        dot_lo: dot_sp.lo,
+                        dot_hi: dot_sp.hi,
+                        member_lo: mtok.lo,
+                        member_hi: mtok.hi,
+                        had_nl,
+                    },
+                )
+                scan_prev_hi = mtok.hi
+            },
+            _ => {
+                infos.push(
+                    MemberStepInfo {
+                        id: step_id,
+                        is_field: false,
+                        is_dot: false,
+                        lex_can_break: false,
+                        dot_lo: scan_prev_hi,
+                        dot_hi: scan_prev_hi,
+                        member_lo: scan_prev_hi,
+                        member_hi: step_sp.hi,
+                        had_nl: false,
+                    },
+                )
+                scan_prev_hi = step_sp.hi
+            },
+        }
+    }
 
-    // check if any lowercase step originally broke before `.`
-    let idx = steps.len()
-    while idx > 0u64 {
-        idx = idx - 1u64
-        let step_id = steps[idx]
-        if ctx.tree.exprs[step_id.index()].kind is blood.SurfaceExprKind.DotCall {
-            recv,
-            member,
-            member_hi,
-            ..
-        } {
-            let rhi = ctx.tree.exprs[recv.index()].span.hi
-            if member_can_break_before_dot(member, ctx.src, rhi + 1u32)
-                && slice_has_newline(ctx.src, rhi, member_hi) {
+    // keep leading `pkg.sub.Type` qualified type paths intact rather than splitting module segments
+    let module_prefix_end: u64 = 0u64
+    if ctx.tree.exprs[cur.index()].kind is blood.SurfaceExprKind.Path { .. } {
+        let p: u64 = 0u64
+        while p < n && infos[p].is_field && infos[p].lex_can_break {
+            p = p + 1u64
+        }
+        if p > 0u64 && p < n && infos[p].is_dot && !infos[p].lex_can_break {
+            module_prefix_end = p
+        }
+    }
+
+    let first_dot_call: u64 = n
+    for i in 0..n {
+        if infos[i].is_dot && !infos[i].is_field {
+            first_dot_call = i
+            break
+        }
+    }
+
+    let line_per_expr = ctx.config.member_expression_line_per_expression
+    let chain_start: u64 = if line_per_expr {
+        module_prefix_end
+    } else if first_dot_call > module_prefix_end {
+        first_dot_call
+    } else {
+        module_prefix_end
+    }
+
+    let force_chain_break = false
+    let breakable_steps: u64 = 0u64
+    for i in chain_start..n {
+        if infos[i].lex_can_break {
+            breakable_steps = breakable_steps + 1u64
+            if infos[i].had_nl {
                 force_chain_break = true
             }
         }
     }
     if ctx.flat_only { force_chain_break = false }
+    let use_soft_chain = !ctx.flat_only && !force_chain_break && line_per_expr
+        && breakable_steps >= 2u64
 
-    let k = steps.len()
+    let base_doc = fmt_expr(mut ctx, cur)
+    let head_parts: Vec<dprint.blood.doc.DocId> = [base_doc]
+    let tail_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+    let in_broken_tail = false
     let prev_hi = ctx.tree.exprs[cur.index()].span.hi
-    while k > 0u64 {
-        k = k - 1u64
-        let step_id = steps[k]
+
+    for i in 0..n {
+        let info = infos[i]
+        let step_id = info.id
         let raw_step = step_id.index().to_u32()
         let step_sp = ctx.tree.exprs[step_id.index()].span
-        let blood.SurfaceExprKind.DotCall {
-            member,
-            member_hi,
-            type_args,
-            args,
-            ..
-        } = ctx.tree.exprs[step_id.index()].kind.clone() else { continue }
-        let can_break = member_can_break_before_dot(member, ctx.src, prev_hi + 1u32)
-        let dot_sp = ctx.find_punct_in(prev_hi, member_hi, blood.Punct.Dot) ?? blood.TextSpan {
-            lo: prev_hi,
-            hi: prev_hi,
+        let kind = ctx.tree.exprs[step_id.index()].kind.clone()
+
+        match kind {
+            blood.SurfaceExprKind.DotCall { member, member_hi, type_args, args, .. } => {
+                let in_chain = i >= chain_start
+                let step_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+                emit_dot_step_prefix(
+                    mut ctx,
+                    info,
+                    member,
+                    prev_hi,
+                    in_chain,
+                    force_chain_break,
+                    use_soft_chain,
+                    mut in_broken_tail,
+                    mut step_parts,
+                )
+                let after_head = member_hi
+                if type_args.len() > 0u64 {
+                    step_parts.push(fmt_type_args(mut ctx, type_args, member_hi, step_sp.hi))
+                    after_head = ctx.tree.types[type_args[type_args.len() - 1u64].index()].span.hi
+                }
+                step_parts.push(
+                    fmt_call_args_and_trailing(mut ctx, raw_step, args, after_head, step_sp.hi),
+                )
+                let sdoc = ctx.arena.concat(step_parts)
+                if in_broken_tail { tail_parts.push(sdoc) } else { head_parts.push(sdoc) }
+                prev_hi = step_sp.hi
+            },
+            blood.SurfaceExprKind.Field { name, .. } => {
+                let in_chain = i >= chain_start
+                let step_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+                emit_dot_step_prefix(
+                    mut ctx,
+                    info,
+                    name,
+                    prev_hi,
+                    in_chain,
+                    force_chain_break,
+                    use_soft_chain,
+                    mut in_broken_tail,
+                    mut step_parts,
+                )
+                let sdoc = ctx.arena.concat(step_parts)
+                if in_broken_tail { tail_parts.push(sdoc) } else { head_parts.push(sdoc) }
+                prev_hi = info.member_hi
+            },
+            blood.SurfaceExprKind.Propagate { .. } => {
+                let step_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+                if !ctx.flat_only {
+                    let q_sp = ctx.find_punct_in(
+                        prev_hi,
+                        step_sp.hi,
+                        blood.Punct.Question,
+                    ) ?? blood.TextSpan {
+                        lo: step_sp.hi,
+                        hi: step_sp.hi,
+                    }
+                    let trail = ctx.trailing_comment(prev_hi, q_sp.lo)
+                    let lead = ctx.leading_comments(q_sp.lo, prev_hi, false)
+                    if (trail is Option.Some) || lead.has_any {
+                        in_broken_tail = true
+                        if trail is Option.Some(tc) { step_parts.push(tc) }
+                        if lead.has_any {
+                            step_parts.push(ctx.arena.hard_line())
+                            for d in lead.docs { step_parts.push(d) }
+                        }
+                        step_parts.push(ctx.arena.hard_line())
+                    }
+                }
+                step_parts.push(ctx.arena.text("?"))
+                let sdoc = ctx.arena.concat(step_parts)
+                if in_broken_tail { tail_parts.push(sdoc) } else { head_parts.push(sdoc) }
+                prev_hi = step_sp.hi
+            },
+            blood.SurfaceExprKind.Index { index, .. } => {
+                // recover original un-hoisted index expression when inside compound assignment
+                let real_index = ctx.tree.notes.hoisted_indices.lookup(raw_step) ?? index
+                let idoc = fmt_expr(mut ctx, real_index)
+                let sdoc = ctx.arena.triple(ctx.arena.text("["), idoc, ctx.arena.text("]"))
+                if in_broken_tail { tail_parts.push(sdoc) } else { head_parts.push(sdoc) }
+                prev_hi = step_sp.hi
+            },
+            blood.SurfaceExprKind.ByteSlice { lo, hi, .. } => {
+                let step_parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("[")]
+                if lo is Option.Some(lo_id) {
+                    step_parts.push(fmt_expr(mut ctx, lo_id))
+                }
+                match hi {
+                    Option.Some(hi_id) => {
+                        match ctx.tree.notes.inclusive_slice_his.lookup(hi_id.index().to_u32()) {
+                            Option.Some(orig_hi) => {
+                                step_parts.push(ctx.arena.text("..="))
+                                step_parts.push(fmt_expr(mut ctx, orig_hi))
+                            },
+                            Option.None => {
+                                step_parts.push(ctx.arena.text(".."))
+                                step_parts.push(fmt_expr(mut ctx, hi_id))
+                            },
+                        }
+                    },
+                    Option.None => step_parts.push(ctx.arena.text("..")),
+                }
+                step_parts.push(ctx.arena.text("]"))
+                let sdoc = ctx.arena.concat(step_parts)
+                if in_broken_tail { tail_parts.push(sdoc) } else { head_parts.push(sdoc) }
+                prev_hi = step_sp.hi
+            },
+            _ => (),
         }
-        let lead = ctx.leading_comments(dot_sp.lo, prev_hi, false)
-        let step_parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
-        if lead.has_any {
-            step_parts.push(ctx.arena.hard_line())
-            for d in lead.docs { step_parts.push(d) }
-            step_parts.push(ctx.arena.hard_line())
-        } else if can_break && force_chain_break {
-            step_parts.push(ctx.arena.hard_line())
-        }
-        step_parts.push(ctx.arena.text("."))
-        step_parts.push(ctx.member_ident_doc(member, dot_sp.hi))
-        let after_head = member_hi
-        if type_args.len() > 0u64 {
-            step_parts.push(fmt_type_args(mut ctx, type_args, member_hi, step_sp.hi))
-            after_head = ctx.tree.types[type_args[type_args.len() - 1u64].index()].span.hi
-        }
-        step_parts.push(fmt_call_args_and_trailing(mut ctx, raw_step, args, after_head, step_sp.hi))
-        let sdoc = ctx.arena.concat(step_parts)
-        if can_break && (force_chain_break || lead.has_any) {
-            parts.push(ctx.arena.indent(sdoc))
-        } else {
-            parts.push(sdoc)
-        }
-        prev_hi = step_sp.hi
     }
 
-    ctx.arena.concat(parts)
+    if tail_parts.len() > 0u64 {
+        head_parts.push(ctx.arena.indent(ctx.arena.concat(tail_parts)))
+    }
+    let res = ctx.arena.concat(head_parts)
+    if use_soft_chain { ctx.arena.group(res) } else { res }
 }
 
-priv fn member_can_break_before_dot(name: str, src: str, after_dot_lo: u32) -> bool {
+priv fn emit_dot_step_prefix(
+    mut ctx: FmtCtx,
+    info: MemberStepInfo,
+    name: str,
+    prev_hi: u32,
+    in_chain: bool,
+    force_chain_break: bool,
+    use_soft_chain: bool,
+    mut in_broken_tail: bool,
+    mut step_parts: Vec<dprint.blood.doc.DocId>,
+) {
+    let hard_break = !ctx.flat_only && info.lex_can_break
+        && (if in_chain { force_chain_break } else { info.had_nl })
+    let soft_break = in_chain && info.lex_can_break && use_soft_chain
+    if info.lex_can_break {
+        if !ctx.flat_only {
+            let trail = ctx.trailing_comment(prev_hi, info.member_lo)
+            let lead = ctx.leading_comments(info.member_lo, prev_hi, false)
+            let has_comment = (trail is Option.Some) || lead.has_any
+            if has_comment || hard_break || soft_break {
+                in_broken_tail = true
+            }
+            if trail is Option.Some(tc) { step_parts.push(tc) }
+            if lead.has_any {
+                step_parts.push(ctx.arena.hard_line())
+                for d in lead.docs { step_parts.push(d) }
+                step_parts.push(ctx.arena.hard_line())
+            } else if (trail is Option.Some) || hard_break {
+                step_parts.push(ctx.arena.hard_line())
+            } else if soft_break {
+                step_parts.push(ctx.arena.soft_line())
+            }
+        }
+        step_parts.push(ctx.arena.text("."))
+        step_parts.push(fmt_member_ident(mut ctx, name, info.member_lo))
+    } else {
+        step_parts.push(ctx.arena.text("."))
+        // keep `.` before any comment preceding an uppercase member so Blood still parses member access
+        if !ctx.flat_only && ctx.trivia.has_in(info.dot_hi, info.member_lo) {
+            in_broken_tail = true
+            let trail = ctx.trailing_comment(info.dot_hi, info.member_lo)
+            let lead = ctx.leading_comments(info.member_lo, info.dot_hi, false)
+            if trail is Option.Some(tc) { step_parts.push(tc) }
+            if lead.has_any {
+                step_parts.push(ctx.arena.hard_line())
+                for d in lead.docs { step_parts.push(d) }
+            }
+            step_parts.push(ctx.arena.hard_line())
+        }
+        step_parts.push(fmt_member_ident(mut ctx, name, info.member_lo))
+    }
+}
+
+priv fn fmt_member_ident(mut ctx: FmtCtx, name: str, member_lo: u32) -> dprint.blood.doc.DocId {
+    if is_raw_ident_at(ctx.src, member_lo) || name == "mut" || name == "move" {
+        return ctx.arena.text_owned("r#${name}")
+    }
+    ctx.arena.text(name)
+}
+
+priv fn find_dot_span(ctx: FmtCtx, prev_hi: u32, limit_hi: u32) -> blood.TextSpan {
+    if ctx.find_punct_in(prev_hi, limit_hi, blood.Punct.Dot) is Option.Some(sp) {
+        return sp
+    }
+    // inside string interpolation holes `ctx.tokens` only has the outer `Tok.Quoted` token
+    let i = prev_hi.to_u64()
+    let end = if limit_hi.to_u64() <= ctx.src.len { limit_hi.to_u64() } else { ctx.src.len }
+    while i < end {
+        if ctx.src.byte(i) == '.' {
+            let lo = i.to_u32()
+            return blood.TextSpan { lo, hi: lo + 1u32 }
+        }
+        i = i + 1u64
+    }
+    blood.TextSpan { lo: prev_hi, hi: prev_hi }
+}
+
+priv fn find_member_tok_span(ctx: FmtCtx, after_dot_lo: u32, limit_hi: u32) -> blood.TextSpan {
+    let mi = ctx.token_index_at_or_after(after_dot_lo)
+    if mi < ctx.tokens.len() && ctx.tokens[mi].span.lo < limit_hi {
+        return ctx.tokens[mi].span
+    }
+    // inside string interpolation holes scan source directly after `.`
+    let i = after_dot_lo.to_u64()
+    let end = if limit_hi.to_u64() <= ctx.src.len { limit_hi.to_u64() } else { ctx.src.len }
+    while i < end {
+        let b = ctx.src.byte(i)
+        if b != ' ' && b != '\t' && b != '\r' && b != '\n' {
+            return blood.TextSpan { lo: i.to_u32(), hi: limit_hi }
+        }
+        i = i + 1u64
+    }
+    blood.TextSpan { lo: after_dot_lo, hi: limit_hi }
+}
+
+priv fn member_can_break_before_dot(ctx: FmtCtx, name: str, member_lo: u32) -> bool {
     if name.len == 0u64 { return false }
+    if is_raw_ident_at(ctx.src, member_lo) { return true }
     if name == "String" || name == "Substring" { return false }
-    if is_raw_ident_at(src, after_dot_lo) { return true }
     let b = name.byte(0u64)
     !(b >= 'A' && b <= 'Z')
 }
