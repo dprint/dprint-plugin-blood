@@ -62,10 +62,11 @@
       "memberExpression.linePerExpression"
     ]
   }, {
-    "title": "Punctuation",
-    "description": "Whether to use trailing commas in comma-separated lists.",
+    "title": "Punctuation & Spacing",
+    "description": "Trailing commas and spacing inside single-line braced lists.",
     "properties": [
-      "trailingCommas"
+      "trailingCommas",
+      "spaceSurroundingProperties"
     ]
   }, {
     "title": "Comments",
@@ -218,6 +219,20 @@
         "input": [
           "pub fn pipeline(values: Vec<i64>) -> i64 {",
           "    values.iter().filter(|x| x > 0).map(|x| x * 2).filter(|x| x < 100).map(|x| x + 1).fold(0, |acc, x| acc + x)",
+          "}"
+        ]
+      }
+    },
+    "spaceSurroundingProperties": {
+      "description": "Whether to place spaces around properties and items inside single-line braced lists (structs, enums, literals, patterns, bundles, effect rows, and inline match arms).",
+      "default": true,
+      "type": "boolean",
+      "x-example": {
+        "input": [
+          "pub struct Point { pub x: i64, pub y: i64 }",
+          "",
+          "pub fn make() -> Point needs { Io } fails { Err } {",
+          "    Point { x: 1, y: 2 }",
           "}"
         ]
       }

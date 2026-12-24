@@ -1,0 +1,118 @@
+~~ spaceSurroundingProperties: false ~~
+== omits inner spaces on single-line braced property lists, rows, and patterns ==
+pub struct Point { pub x: i64, pub y: i64 }
+
+pub enum Shape { Unit, Pair { a: i64, b: i64 } }
+
+pub bundle All = { Io, Clock }
+
+pub fn demo(a: i64) -> i64 from { a } needs { Io } fails { Err } {
+    let p = Point { x: a, y: 2 }
+    match p { Point { x, .. } => x }
+}
+
+[expect]
+pub struct Point {pub x: i64, pub y: i64}
+
+pub enum Shape {Unit, Pair {a: i64, b: i64}}
+
+pub bundle All = {Io, Clock}
+
+pub fn demo(a: i64) -> i64 from {a} needs {Io} fails {Err} {
+    let p = Point {x: a, y: 2}
+    match p {Point {x, ..} => x}
+}
+
+== quote records, quote variants, and single-line quote matches omit inner spaces ==
+pub fn quotes() {
+    let q = quote {
+        let r1 = $rec { ..$fields }
+        let r2 = $rec { a: 1, b: 2 }
+        let m1 = match $s { ..$arms }
+        let m2 = match $s { $owner.$variant { a } => $body, $owner.$other { .. } => 0 }
+        (r1, r2, m1, m2)
+    }
+    let _ = q
+}
+
+[expect]
+pub fn quotes() {
+    let q = quote {
+        let r1 = $rec {..$fields}
+        let r2 = $rec {a: 1, b: 2}
+        let m1 = match $s {..$arms}
+        let m2 = match $s {$owner.$variant {a} => $body, $owner.$other {..} => 0}
+        (r1, r2, m1, m2)
+    }
+    let _ = q
+}
+
+== implicit updates, rest-only patterns, forwarded fails, provide, concurrency, and inline catch ==
+pub fn advanced(base: Point, f: |i64| -> i64 fails E) -> i64 fails { E, Err } {
+    let upd = .{ x: 1, ..base }
+    let named = Point { x: 2, ..base }
+    let zero = match named { Point { .. } => 0 }
+    let v = load() catch { NotFound => 0, _ => ? }
+    let p = provide { std.sys.Clock.Fixed, mut state } { 1 }
+    let (a, b) = all { fetch_a(), fetch_b() }
+    let r1 = race { primary(), secondary() }
+    let r2 = race_ok { try_one(), try_two() }
+    let _ = (upd, zero, f)
+    v + p + a + b + r1 + r2
+}
+
+[expect]
+pub fn advanced(base: Point, f: |i64| -> i64 fails E) -> i64 fails {E, Err} {
+    let upd = .{x: 1, ..base}
+    let named = Point {x: 2, ..base}
+    let zero = match named {Point {..} => 0}
+    let v = load() catch {NotFound => 0, _ => ?}
+    let p = provide {std.sys.Clock.Fixed, mut state} { 1 }
+    let (a, b) = all {fetch_a(), fetch_b()}
+    let r1 = race {primary(), secondary()}
+    let r2 = race_ok {try_one(), try_two()}
+    let _ = (upd, zero, f)
+    v + p + a + b + r1 + r2
+}
+
+== blocks and brace closures keep spaces and multi-line braced lists wrap cleanly ==
+pub fn id(x: i64) -> i64 { x }
+
+pub fn blocks_and_multiline(c: bool, xs: Vec<i64>, p: Point) -> i64 {
+    let branch = if c { 1 } else { 2 }
+    let mapped = xs.map { x => x + 1 }
+    let zero = make { => 0 }
+    let multi_pat = match p {
+        Point {
+            x,
+            ..
+        } => x,
+    }
+    let multi_rec = Point {
+        x: branch,
+        y: multi_pat,
+    }
+    let _ = (mapped, zero, multi_rec)
+    branch
+}
+
+[expect]
+pub fn id(x: i64) -> i64 { x }
+
+pub fn blocks_and_multiline(c: bool, xs: Vec<i64>, p: Point) -> i64 {
+    let branch = if c { 1 } else { 2 }
+    let mapped = xs.map { x => x + 1 }
+    let zero = make { => 0 }
+    let multi_pat = match p {
+        Point {
+            x,
+            ..
+        } => x,
+    }
+    let multi_rec = Point {
+        x: branch,
+        y: multi_pat,
+    }
+    let _ = (mapped, zero, multi_rec)
+    branch
+}

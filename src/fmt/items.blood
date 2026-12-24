@@ -884,7 +884,9 @@ priv fn fmt_row_types(
     if tys.len() == 0u64 && !include_e {
         return ctx.arena.text("{}")
     }
-    let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("{ ")]
+    let open = if ctx.config.space_surrounding_properties { "{ " } else { "{" }
+    let close = if ctx.config.space_surrounding_properties { " }" } else { "}" }
+    let parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text(open)]
     let count: u64 = 0u64
     if include_e {
         parts.push(ctx.arena.text("E"))
@@ -895,7 +897,7 @@ priv fn fmt_row_types(
         parts.push(fmt_type(mut ctx, tid))
         count = count + 1u64
     }
-    parts.push(ctx.arena.text(" }"))
+    parts.push(ctx.arena.text(close))
     ctx.arena.concat(parts)
 }
 
