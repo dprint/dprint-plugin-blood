@@ -153,7 +153,7 @@ Deno.test("wasm module has zero host imports and valid schema v4 metadata", () =
   assertEq(resolved.spaceSurroundingProperties, true, "Default spaceSurroundingProperties");
   assertEq(resolved.preferSingleLine, false, "Default preferSingleLine");
   assertEq(resolved.trailingCommas, "onlyMultiLine", "Default trailingCommas");
-  assertEq(resolved.semiColons, "asi", "Default semiColons");
+  assertEq(resolved.semicolons, "asi", "Default semicolons");
   assertEq(
     resolved["commentLine.forceSpaceAfterSlashes"],
     false,
@@ -185,7 +185,8 @@ Deno.test("config diagnostics, global fallbacks, and override config", () => {
     "memberExpression.linePerExpression": "bogus",
     spaceSurroundingProperties: "bogus",
     preferSingleLine: "bogus",
-    semiColons: "bogus",
+    semicolons: "bogus",
+    semiColons: "prefer",
     "commentLine.forceSpaceAfterSlashes": "bogus",
     unknownKey: 123,
   }, {
@@ -196,7 +197,17 @@ Deno.test("config diagnostics, global fallbacks, and override config", () => {
   assertEq(resolved.lineWidth, 80, "Global lineWidth fallback");
   assertEq(resolved.useTabs, true, "Global useTabs fallback");
   const diags = plugin.configDiagnostics(2);
-  assertEq(diags.length, 14, `Expected 14 diagnostics, got: ${JSON.stringify(diags)}`);
+  assertEq(diags.length, 15, `Expected 15 diagnostics, got: ${JSON.stringify(diags)}`);
+
+  plugin.registerConfig(20, { semicolons: true }, {});
+  assertEq(plugin.resolvedConfig(20).semicolons, "prefer", "semicolons: true resolves to prefer");
+  assertEq(plugin.configDiagnostics(20).length, 0, "semicolons: true has zero diagnostics");
+  plugin.releaseConfig(20);
+
+  plugin.registerConfig(21, { semicolons: false }, {});
+  assertEq(plugin.resolvedConfig(21).semicolons, "asi", "semicolons: false resolves to asi");
+  assertEq(plugin.configDiagnostics(21).length, 0, "semicolons: false has zero diagnostics");
+  plugin.releaseConfig(21);
 
   const formatted = plugin.formatText(2, "test.blood", "pub fn f() {\n    1\n}\n", {
     overrideConfig: { useTabs: false, indentWidth: 2 },

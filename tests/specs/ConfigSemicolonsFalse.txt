@@ -1,0 +1,30 @@
+~~ semicolons: false ~~
+== boolean false behaves identically to asi ==
+namespace demo;
+
+pub const LIMIT: i64 = 10;
+pub type Score = i64;
+
+pub fn compute(mut x: i64, opt: Option<i64>) -> i64 {
+    let y = x + LIMIT;
+    assert opt is .None;
+    {
+        x = y * 2;
+    }
+    x
+}
+
+[expect]
+namespace demo
+
+pub const LIMIT: i64 = 10
+pub type Score = i64
+
+pub fn compute(mut x: i64, opt: Option<i64>) -> i64 {
+    let y = x + LIMIT
+    assert opt is .None;
+    {
+        x = y * 2
+    }
+    x
+}

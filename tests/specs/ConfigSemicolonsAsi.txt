@@ -1,4 +1,4 @@
-~~ semiColons: asi ~~
+~~ semicolons: asi ~~
 == strips optional semicolons while keeping disambiguating and single-line splice semicolons ==
 namespace demo;
 
