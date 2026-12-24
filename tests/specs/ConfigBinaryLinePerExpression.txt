@@ -1,0 +1,147 @@
+~~ binaryExpression.linePerExpression: true, lineWidth: 40 ~~
+== wrapped binary expressions put every operand on its own line ==
+pub fn calc(alpha: i64, beta: i64, gamma: i64, delta: i64) -> i64 {
+    let short = alpha + beta
+    alpha + beta + gamma + delta + alpha + beta
+}
+
+[expect]
+pub fn calc(
+    alpha: i64,
+    beta: i64,
+    gamma: i64,
+    delta: i64,
+) -> i64 {
+    let short = alpha + beta
+    alpha
+        + beta
+        + gamma
+        + delta
+        + alpha
+        + beta
+}
+
+== short binary expressions before long trailing tokens stay on one line ==
+pub fn short_ctx(mut arr: Vec<i64>, i: i64, j: i64, id: i64, expr: i64) -> i64 {
+    arr[i + j] = some_very_long_value_expression_here
+    for x in i + j..very_long_upper_bound_identifier {
+        arr[0] = x
+    }
+    match id {
+        v if id == expr => some_very_long_result_identifier_value,
+        _ => 0,
+    }
+}
+
+[expect]
+pub fn short_ctx(
+    mut arr: Vec<i64>,
+    i: i64,
+    j: i64,
+    id: i64,
+    expr: i64,
+) -> i64 {
+    arr[i + j] = some_very_long_value_expression_here
+    for x in i + j..very_long_upper_bound_identifier {
+        arr[0] = x
+    }
+    match id {
+        v if id == expr => some_very_long_result_identifier_value,
+        _ => 0,
+    }
+}
+
+== mixed logical and/or chains group && operands symmetrically ==
+pub fn logic(alpha: bool, beta: bool, gamma: bool, delta: bool, epsilon: bool, zeta: bool) -> bool {
+    let a = alpha && beta || gamma && delta || epsilon && zeta
+    let b = alpha && beta || gamma && delta && epsilon && zeta
+    a || b
+}
+
+[expect]
+pub fn logic(
+    alpha: bool,
+    beta: bool,
+    gamma: bool,
+    delta: bool,
+    epsilon: bool,
+    zeta: bool,
+) -> bool {
+    let a = alpha && beta
+        || gamma && delta
+        || epsilon && zeta
+    let b = alpha && beta
+        || gamma
+            && delta
+            && epsilon
+            && zeta
+    a || b
+}
+
+== multi-line inner operand forces outer operands onto separate lines ==
+pub fn inner_multiline(a: i64, b: i64, c: i64, d: i64) -> i64 {
+    a + b + foo(
+        // keep multi-line
+        c,
+        d,
+    )
+}
+
+[expect]
+pub fn inner_multiline(
+    a: i64,
+    b: i64,
+    c: i64,
+    d: i64,
+) -> i64 {
+    a
+        + b
+        + foo(
+            // keep multi-line
+            c,
+            d,
+        )
+}
+
+== nested mixed precedence wraps outer chain without splitting short inner chains ==
+pub fn mixed(a: i64, b: i64, c: i64, d: i64, e: i64) -> i64 {
+    a * b + c * d + e * a + b * c + d * e
+}
+
+[expect]
+pub fn mixed(
+    a: i64,
+    b: i64,
+    c: i64,
+    d: i64,
+    e: i64,
+) -> i64 {
+    a * b
+        + c * d
+        + e * a
+        + b * c
+        + d * e
+}
+
+== string interpolation holes stay flat ==
+pub fn interp(alpha: i64, beta: i64, gamma: i64, delta: i64) -> str {
+    let s1 = "sum=${alpha + beta + gamma + delta + alpha + beta}"
+    let s2 = """
+        sum=${alpha + beta + gamma + delta + alpha + beta}
+        """
+    s1 + s2
+}
+
+[expect]
+pub fn interp(
+    alpha: i64,
+    beta: i64,
+    gamma: i64,
+    delta: i64,
+) -> str {
+    let s1 = "sum=${alpha + beta + gamma + delta + alpha + beta}"
+    let s2 = """
+        sum=${alpha + beta + gamma + delta + alpha + beta}
+        """
+    s1 + s2
+}

@@ -695,7 +695,8 @@ priv fn find_braced_hole_close(src: str, expr_hi: u32, max_hi: u32) -> u32 {
     expr_hi
 }
 
-/// Format a left-associative binary operator chain using `Fill`, honoring `config.operator_position`.
+/// Format a left-associative binary operator chain, honoring `config.operator_position`
+/// and `config.binary_expression_line_per_expression`.
 priv fn fmt_binary_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
     let operands: Vec<blood.SurfaceExprId> = Vec.new<blood.SurfaceExprId>()
     let ops: Vec<std.meta.BinOp> = Vec.new<std.meta.BinOp>()
@@ -803,7 +804,12 @@ priv fn fmt_binary_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.b
     for j in 1..fill_parts.len() {
         indented_parts.push(ctx.arena.indent(fill_parts[j]))
     }
-    ctx.arena.fill(indented_parts)
+    if ctx.config.binary_expression_line_per_expression {
+        // single-item Fill measures the chain itself without outer-stack lookahead
+        ctx.arena.fill([ctx.arena.concat(indented_parts)])
+    } else {
+        ctx.arena.fill(indented_parts)
+    }
 }
 
 priv struct BinOpComments {
@@ -922,11 +928,11 @@ priv fn collect_binary_chain(
         return
     }
     if tree.exprs[id.index()].kind is blood.SurfaceExprKind.Binary { op, lhs, rhs } {
-        let my_level = binary_chain_group(op)
+        let my_level = blood.pratt_level(op)
         let lhs_raw = lhs.index().to_u32()
         let lhs_same = !(tree.notes.expr_parens.lookup(lhs_raw) is Option.Some)
             && (match tree.exprs[lhs.index()].kind {
-                blood.SurfaceExprKind.Binary { op: lop, .. } => binary_chain_group(lop) == my_level,
+                blood.SurfaceExprKind.Binary { op: lop, .. } => blood.pratt_level(lop) == my_level,
                 _ => false,
             })
         if lhs_same {
@@ -939,13 +945,6 @@ priv fn collect_binary_chain(
     } else {
         operands.push(id)
     }
-}
-
-priv fn binary_chain_group(op: std.meta.BinOp) -> u64 {
-    let lvl = blood.pratt_level(op)
-    // keep `&&` and `||` grouped in multi-line boolean chains when comments split them,
-    // while keeping standard additive/multiplicative/comparison levels separate
-    if lvl == 1u64 || lvl == 2u64 { 1u64 } else { lvl }
 }
 
 /// Format a field access (`a.b`), never breaking before `.Upper`/`.String`/`.Substring`.
