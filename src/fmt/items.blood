@@ -105,8 +105,9 @@ pub fn fmt_file(mut ctx: FmtCtx) -> dprint.blood.doc.DocId {
             item_idx = item_idx + 1u64
             let is_compact = item_is_compact(ctx.src, it)
             let want_blank = emitted_any
-                && !(prev_was_compact && is_compact
-                    && !ctx.lines.has_blank_line_between(prev_hi, it.span.lo))
+                && ((ctx.config.blank_lines_between_items is BlankLinesBetweenItems.Always)
+                    || !(prev_was_compact && is_compact
+                        && !ctx.lines.has_blank_line_between(prev_hi, it.span.lo)))
             let lead = ctx.leading_comments(it.span.lo, prev_hi, emitted_any)
             emit_top_sep(mut ctx, emitted_any, prev_hi, it.span.lo, want_blank, lead, mut parts)
             let next_lo = next_top_lo(ctx.tree, scope_idx, item_idx, ctx.lines.len)

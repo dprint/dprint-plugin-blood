@@ -1,0 +1,103 @@
+~~ blankLinesBetweenItems: always ~~
+== separates consecutive const, type, bundle, derived impl, and intrinsic sig declarations ==
+namespace demo
+
+pub const A: i64 = 1
+pub const B: i64 = 2
+pub type Id = u64
+pub bundle All = { Io, Clock }
+@derive impl Eq for Id;
+@derive
+impl Show for Id;
+pub fn u64.wrapping_add(a: u64, b: u64) -> u64 = @intrinsic("wrapping_add")
+pub fn u64.wrapping_sub(a: u64, b: u64) -> u64 = @intrinsic("wrapping_sub")
+
+[expect]
+namespace demo
+
+pub const A: i64 = 1
+
+pub const B: i64 = 2
+
+pub type Id = u64
+
+pub bundle All = { Io, Clock }
+
+@derive impl Eq for Id;
+
+@derive
+impl Show for Id;
+
+pub fn u64.wrapping_add(a: u64, b: u64) -> u64 = @intrinsic("wrapping_add")
+
+pub fn u64.wrapping_sub(a: u64, b: u64) -> u64 = @intrinsic("wrapping_sub")
+
+== preserves comments between compact items without duplicating blank lines ==
+pub const A: i64 = 1 // trailing on A
+// leading line comment for B
+pub const B: i64 = 2
+/// Doc comment for C.
+pub const C: i64 = 3
+
+// already preceded by blank line
+pub const D: i64 = 4
+
+[expect]
+pub const A: i64 = 1 // trailing on A
+
+// leading line comment for B
+pub const B: i64 = 2
+
+/// Doc comment for C.
+pub const C: i64 = 3
+
+// already preceded by blank line
+pub const D: i64 = 4
+
+== keeps shebang adjacent to namespace and leaves container members unaffected ==
+#!/usr/bin/env blood
+namespace demo
+
+pub trait Ops {
+    fn a() -> i64
+    fn b() -> i64
+}
+
+pub service Clock {
+    fn now() -> u64
+    fn tick() -> u64
+}
+
+impl Ops for u64 {
+    fn a() -> i64 { 1 }
+    fn b() -> i64 { 2 }
+}
+
+pub layer LiveClock: Clock {
+    fn now() -> u64 { 0 }
+    fn tick() -> u64 { 1 }
+}
+
+[expect]
+#!/usr/bin/env blood
+namespace demo
+
+pub trait Ops {
+    fn a() -> i64
+    fn b() -> i64
+}
+
+pub service Clock {
+    fn now() -> u64
+    fn tick() -> u64
+}
+
+impl Ops for u64 {
+    fn a() -> i64 { 1 }
+    fn b() -> i64 { 2 }
+}
+
+pub layer LiveClock: Clock {
+    fn now() -> u64 { 0 }
+    fn tick() -> u64 { 1 }
+}
