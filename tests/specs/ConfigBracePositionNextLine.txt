@@ -93,3 +93,356 @@ pub fn run(xs: [i64]) -> i64
         }
     }
 }
+
+== impl, service, layer, test, prop, while, loop, let else, provide, concurrency, and quotes ==
+pub service Store {
+    fn get(k: str) -> i64
+}
+
+pub layer MemStore: Store {
+    fn get(k: str) -> i64 {
+        0
+    }
+}
+
+impl Show for Point {
+    fn show(x: i64) -> str {
+        "pt"
+    }
+}
+
+test "basic" {
+    assert true
+}
+
+test "with provide" provide { MemStore } {
+    assert true
+}
+
+prop "identity"(x: i64) where x >= 0 provide { MemStore } {
+    assert x >= 0
+}
+
+pub fn control_and_conc(opt: Option<i64>, cond: bool) -> i64 {
+    let Option.Some(v) = opt else { return 0 }
+    while cond {
+        break
+    }
+    loop (i: i64 = 0) {
+        if i >= v { break i }
+        continue(i + 1)
+    }
+    provide { MemStore } {
+        scope(max_concurrency = 2) {
+            fork { work() }
+            with_timeout(10) { work() }
+            let a = all { f(), g() }
+            let b = race { f(), g() }
+            let c = race_ok { f() }
+            let d = try { fallible()? }
+            let e = try fallible()
+            let p = try ({ fallible()? })
+            let q = fallible() catch { _ => 0 }
+            let r = quote {
+                match x {
+                    0 => 1,
+                    ..$rest,
+                }
+            }
+            v
+        }
+    }
+}
+
+[expect]
+pub service Store
+{
+    fn get(k: str) -> i64
+}
+
+pub layer MemStore: Store
+{
+    fn get(k: str) -> i64
+    {
+        0
+    }
+}
+
+impl Show for Point
+{
+    fn show(x: i64) -> str
+    {
+        "pt"
+    }
+}
+
+test "basic"
+{
+    assert true
+}
+
+test "with provide" provide { MemStore }
+{
+    assert true
+}
+
+prop "identity"(x: i64) where x >= 0 provide { MemStore }
+{
+    assert x >= 0
+}
+
+pub fn control_and_conc(opt: Option<i64>, cond: bool) -> i64
+{
+    let Option.Some(v) = opt else
+    {
+        return 0
+    }
+    while cond
+    {
+        break
+    }
+    loop (i: i64 = 0)
+    {
+        if i >= v
+        {
+            break i
+        }
+        continue(i + 1)
+    }
+    provide { MemStore }
+    {
+        scope(max_concurrency = 2)
+        {
+            fork
+            {
+                work()
+            }
+            with_timeout(10)
+            {
+                work()
+            }
+            let a = all
+            {
+                f(),
+                g(),
+            }
+            let b = race
+            {
+                f(),
+                g(),
+            }
+            let c = race_ok
+            {
+                f(),
+            }
+            let d = try
+            {
+                fallible()?
+            }
+            let e = try fallible()
+            let p = try ({ fallible()? })
+            let q = fallible() catch
+            {
+                _ => 0,
+            }
+            let r = quote
+            {
+                match x
+                {
+                    0 => 1,
+                    ..$rest,
+                }
+            }
+            v
+        }
+    }
+}
+
+== prefer-fields if conditions ending in block-taking expression heads keep then brace on same line ==
+pub fn prefer_fields() -> i64 {
+    if P { a: 1 } is P { a } && scope { true } {
+        do_thing()
+    }
+    if P { a: 1 } is P { a } && !scope { true } {
+        1
+    } else if P { a: 1 } is P { a } && scope(max_concurrency = 2) { true } {
+        2
+    } else if P { a: 1 } is P { a } && fork { true } {
+        3
+    } else if P { a: 1 } is P { a } && with_timeout(10) { true } {
+        4
+    } else if P { a: 1 } is P { a } && quote { true } {
+        5
+    } else if P { a: 1 } is P { a } && all { f(), g() } {
+        6
+    } else if P { a: 1 } is P { a } && race { f(), g() } {
+        7
+    } else if P { a: 1 } is P { a } && race_ok { f() } {
+        8
+    } else if (scope { true }) {
+        9
+    } else {
+        0
+    }
+}
+
+[expect]
+pub fn prefer_fields() -> i64
+{
+    if P { a: 1 } is P { a }
+        && scope
+        {
+            true
+        } {
+        do_thing()
+    }
+    if P { a: 1 } is P { a }
+        && !scope
+        {
+            true
+        } {
+        1
+    } else if P { a: 1 } is P { a }
+        && scope(max_concurrency = 2)
+        {
+            true
+        } {
+        2
+    } else if P { a: 1 } is P { a }
+        && fork
+        {
+            true
+        } {
+        3
+    } else if P { a: 1 } is P { a }
+        && with_timeout(10)
+        {
+            true
+        } {
+        4
+    } else if P { a: 1 } is P { a }
+        && quote
+        {
+            true
+        } {
+        5
+    } else if P { a: 1 } is P { a }
+        && all
+        {
+            f(),
+            g(),
+        } {
+        6
+    } else if P { a: 1 } is P { a }
+        && race
+        {
+            f(),
+            g(),
+        } {
+        7
+    } else if P { a: 1 } is P { a }
+        && race_ok
+        {
+            f(),
+        } {
+        8
+    } else if (scope
+    {
+        true
+    })
+    {
+        9
+    } else
+    {
+        0
+    }
+}
+
+== empty braces with preceding or inner comments stay idempotent ==
+pub fn empty_fn() // comment
+{}
+
+pub struct EmptyS // comment
+{}
+
+pub enum EmptyE // comment
+{}
+
+pub trait EmptyT // comment
+{}
+
+pub service EmptySvc // comment
+{}
+
+pub layer EmptyL: EmptySvc // comment
+{}
+
+impl EmptyT for EmptyS // comment
+{}
+
+pub fn inner_comments() {
+    if true // before empty if
+    {}
+    while false {
+        // inside empty while
+    }
+}
+
+[expect]
+pub fn empty_fn()
+{
+    // comment
+}
+
+pub struct EmptyS
+{
+    // comment
+}
+
+pub enum EmptyE
+{
+    // comment
+}
+
+pub trait EmptyT
+{
+    // comment
+}
+
+pub service EmptySvc
+{
+    // comment
+}
+
+pub layer EmptyL: EmptySvc
+{
+    // comment
+}
+
+impl EmptyT for EmptyS
+{
+    // comment
+}
+
+pub fn inner_comments()
+{
+    if true
+    {
+        // before empty if
+    }
+    while false
+    {
+        // inside empty while
+    }
+}
+
+== string interpolation holes stay flat ==
+pub fn interp(c: bool) -> str {
+    "${if c { 1 } else { 2 }} ${try { fallible()? }} ${fallible() catch { _ => 0 }}"
+}
+
+[expect]
+pub fn interp(c: bool) -> str
+{
+    "${if c { 1 } else { 2 }} ${try { fallible()? }} ${fallible() catch { _ => 0 }}"
+}

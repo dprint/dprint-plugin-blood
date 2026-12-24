@@ -250,7 +250,7 @@ pub fn fmt_item(
                 blood.Punct.LBrace,
             ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
             let close_lo = item.span.hi - 1u32
-            let is_empty = fields.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let is_empty = fields.len() == 0u64 && !ctx.trivia.has_before(close_lo)
             let body_doc = fmt_struct_fields(
                 mut ctx,
                 fields,
@@ -275,7 +275,7 @@ pub fn fmt_item(
                 blood.Punct.LBrace,
             ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
             let close_lo = item.span.hi - 1u32
-            let is_empty = variants.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let is_empty = variants.len() == 0u64 && !ctx.trivia.has_before(close_lo)
             let body_doc = fmt_enum_variants(
                 mut ctx,
                 variants,
@@ -319,27 +319,36 @@ pub fn fmt_item(
                 hparts.push(ctx.arena.text(" where "))
                 hparts.push(fmt_expr(mut ctx, g))
             }
-            let header = ctx.arena.concat(hparts)
             // distinguish `test "t" provide { ... } { ... }` from `test "t" { ... }`
             let bsp = ctx.tree.exprs[body.index()].span
+            let target_body = body
             if bsp.lo.to_u64() < ctx.src.len && ctx.src.byte(bsp.lo.to_u64()) != '{' {
                 if ctx.tree.exprs[body.index()].kind is blood.SurfaceExprKind.Block {
                     tail: Option.Some(prov_id),
                     ..
                 } {
-                    parts.push(
-                        ctx.arena.triple(header, ctx.arena.text(" "), fmt_expr(mut ctx, prov_id)),
-                    )
-                } else {
-                    let is_empty = is_empty_block_expr(ctx, body)
-                    let bdoc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
-                    parts.push(ctx.attach_brace(header, bdoc, is_empty))
+                    let prov_expr = ctx.tree.exprs[prov_id.index()].clone()
+                    if prov_expr.kind is blood.SurfaceExprKind.Provide {
+                        items: prov_items,
+                        body: prov_body,
+                    } {
+                        hparts.push(ctx.arena.text(" "))
+                        hparts.push(
+                            fmt_provide_clause(
+                                mut ctx,
+                                prov_items,
+                                prov_expr.span.lo,
+                                ctx.tree.exprs[prov_body.index()].span.lo,
+                            ),
+                        )
+                        target_body = prov_body
+                    }
                 }
-            } else {
-                let is_empty = is_empty_block_expr(ctx, body)
-                let bdoc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
-                parts.push(ctx.attach_brace(header, bdoc, is_empty))
             }
+            let header = ctx.arena.concat(hparts)
+            let is_empty = is_empty_block_expr(ctx, target_body)
+            let bdoc = fmt_block(mut ctx, target_body, ctx.force_brace_multiline())
+            parts.push(ctx.attach_brace(header, bdoc, is_empty))
         },
         blood.SurfaceItemKind.Trait { generics, members } => {
             let header = ctx.arena.concat(
@@ -356,7 +365,7 @@ pub fn fmt_item(
                 blood.Punct.LBrace,
             ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
             let close_lo = item.span.hi - 1u32
-            let is_empty = members.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let is_empty = members.len() == 0u64 && !ctx.trivia.has_before(close_lo)
             let body_doc = fmt_member_block(mut ctx, members, Option.None, open.hi, close_lo)
             parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
@@ -379,7 +388,7 @@ pub fn fmt_item(
                 blood.Punct.LBrace,
             ) ?? blood.TextSpan { lo: item.name_span.hi, hi: item.name_span.hi }
             let close_lo = item.span.hi - 1u32
-            let is_empty = members.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let is_empty = members.len() == 0u64 && !ctx.trivia.has_before(close_lo)
             let body_doc = fmt_member_block(mut ctx, members, Option.None, open.hi, close_lo)
             parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
@@ -438,7 +447,7 @@ pub fn fmt_item(
             )
             let close_lo = item.span.hi - 1u32
             let is_empty = members.len() == 0u64 && forward is Option.None
-                && !ctx.trivia.has_in(body_lbrace.hi, close_lo)
+                && !ctx.trivia.has_before(close_lo)
             let body_doc = fmt_member_block(mut ctx, members, forward, body_lbrace.hi, close_lo)
             parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },
@@ -498,7 +507,7 @@ pub fn fmt_item(
                 hi: ctx.tree.types[for_ty.index()].span.hi,
             }
             let close_lo = item.span.hi - 1u32
-            let is_empty = members.len() == 0u64 && !ctx.trivia.has_in(open.hi, close_lo)
+            let is_empty = members.len() == 0u64 && !ctx.trivia.has_before(close_lo)
             let body_doc = fmt_member_block(mut ctx, members, Option.None, open.hi, close_lo)
             parts.push(ctx.attach_brace(header, body_doc, is_empty))
         },

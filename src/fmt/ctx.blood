@@ -187,9 +187,10 @@ pub fn FmtCtx.attach_brace(
         BracePosition.SameLine => ctx.arena.triple(header, ctx.arena.text(" "), body),
         BracePosition.NextLine => ctx.arena.triple(header, ctx.arena.hard_line(), body),
         BracePosition.SameLineUnlessHanging => {
-            let sep = ctx.arena.if_break(ctx.arena.hard_line(), ctx.arena.text(" "))
-            let head_with_sep = ctx.arena.group(ctx.arena.pair(header, sep))
-            ctx.arena.pair(head_with_sep, body)
+            let broken_body = ctx.arena.force_break_group(body)
+            let multi = ctx.arena.pair(ctx.arena.hard_line(), broken_body)
+            let single = ctx.arena.pair(ctx.arena.text(" "), body)
+            ctx.arena.if_multi_line(header, multi, single)
         },
     }
 }

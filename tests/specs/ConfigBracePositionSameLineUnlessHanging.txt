@@ -50,3 +50,180 @@ pub fn check(
         3
     }
 }
+
+== single-line headers near or past lineWidth and bare else stay same line ==
+pub fn check_something_xxx(a: i64, b: i64) -> i64 {
+    1
+}
+
+pub fn check_something_xxxxxxxxxxxxxxxxxxxxxxx() -> i64 {
+    1
+}
+
+pub fn bare_else(x: i64) -> i64 {
+    if x > 0 { very_long_then_expr_here_123 } else {
+        0
+    }
+}
+
+[expect]
+pub fn check_something_xxx(
+    a: i64,
+    b: i64,
+) -> i64
+{
+    1
+}
+
+pub fn check_something_xxxxxxxxxxxxxxxxxxxxxxx() -> i64 {
+    1
+}
+
+pub fn bare_else(x: i64) -> i64 {
+    if x > 0 {
+        very_long_then_expr_here_123
+    } else {
+        0
+    }
+}
+
+== hanging headers expand single-line bodies ==
+pub fn hanging(
+    first: i64,
+    second: i64,
+) -> i64 { first + second }
+
+pub struct Pair<
+    First,
+    Second,
+> { pub a: First, pub b: Second }
+
+pub enum Choice<
+    First,
+    Second,
+> { A, B }
+
+pub fn hanging_exprs(a: i64, b: i64) -> i64 {
+    let x = foo(
+        first_argument_value,
+        second_argument_value,
+    ) catch { _ => 0 }
+    match bar(
+        first_argument_value,
+        second_argument_value,
+    ) { 0 => x, _ => 1 }
+}
+
+[expect]
+pub fn hanging(
+    first: i64,
+    second: i64,
+) -> i64
+{
+    first + second
+}
+
+pub struct Pair<
+    First,
+    Second,
+>
+{
+    pub a: First,
+    pub b: Second,
+}
+
+pub enum Choice<
+    First,
+    Second,
+>
+{
+    A,
+    B,
+}
+
+pub fn hanging_exprs(a: i64, b: i64) -> i64 {
+    let x = foo(
+        first_argument_value,
+        second_argument_value,
+    ) catch
+    {
+        _ => 0,
+    }
+    match bar(
+        first_argument_value,
+        second_argument_value,
+    )
+    {
+        0 => x,
+        _ => 1,
+    }
+}
+
+== prop and test with provide honor hanging headers ==
+prop "p"(
+    first_param: i64,
+    second_param: i64,
+) where first_param > 0 provide { MyLayer } { assert first_param > 0 }
+
+prop "ok"(a: i64) provide { L } { assert a == a }
+
+test "t" provide {
+    FirstLayer,
+    SecondLayer,
+} { run() }
+
+[expect]
+prop "p"(
+    first_param: i64,
+    second_param: i64,
+) where first_param > 0 provide { MyLayer }
+{
+    assert first_param > 0
+}
+
+prop "ok"(a: i64) provide { L } { assert a == a }
+
+test "t" provide {
+    FirstLayer,
+    SecondLayer,
+}
+{
+    run()
+}
+
+== prefer-fields multiline if and empty brace with preceding comment ==
+pub fn prefer_fields_hanging() -> i64 {
+    if P { a: 1 } is P { a } && scope {
+        true
+    } {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn empty_hanging(
+    first: i64,
+    second: i64,
+) // comment
+{}
+
+[expect]
+pub fn prefer_fields_hanging() -> i64 {
+    if P { a: 1 } is P { a }
+        && scope {
+            true
+        } {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn empty_hanging(
+    first: i64,
+    second: i64,
+)
+{
+    // comment
+}

@@ -44,6 +44,8 @@ pub enum DocNode {
     ForceFlat { body: DocId },
     /// Selects `broken` in break mode and `flat` in flat mode.
     IfBreak { broken: DocId, flat: DocId },
+    /// Prints `header`, then `multi` if `header` emitted a newline or `single` otherwise.
+    IfMultiLine { header: DocId, multi: DocId, single: DocId },
     /// Defers `body` (typically a trailing `//` comment) until just before the next line break.
     LineSuffix { body: DocId },
     /// Fill layout: packs `item0, sep0, item1, sep1, ...` greedily onto lines.
@@ -138,6 +140,24 @@ pub fn DocArena.force_flat(mut a: DocArena, body: DocId) -> DocId {
 pub fn DocArena.if_break(mut a: DocArena, broken: DocId, flat: DocId) -> DocId {
     if broken.raw == 0u32 && flat.raw == 0u32 { return EMPTY_DOC }
     a.push(DocNode.IfBreak { broken, flat })
+}
+
+pub fn DocArena.if_multi_line(
+    mut a: DocArena,
+    header: DocId,
+    multi: DocId,
+    single: DocId,
+) -> DocId {
+    if header.raw == 0u32 { return single }
+    a.push(DocNode.IfMultiLine { header, multi, single })
+}
+
+/// Return a doc identical to `id` except an outermost `Group` is marked `should_break: true`.
+pub fn DocArena.force_break_group(mut a: DocArena, id: DocId) -> DocId {
+    match a.nodes[id.raw.to_u64()] {
+        DocNode.Group { body, .. } => a.group_broken(body),
+        _ => id,
+    }
 }
 
 pub fn DocArena.line_suffix(mut a: DocArena, body: DocId) -> DocId {

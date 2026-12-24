@@ -21,6 +21,7 @@ priv enum Mode {
 priv enum PrintStep {
     Doc { doc: DocId },
     FillTail { start: u32, len: u32 },
+    IfMultiLineTail { start_line: u32, multi: DocId, single: DocId },
 }
 
 @derive(Copy)
@@ -38,6 +39,7 @@ pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
     let suffixes: Vec<PrintCmd> = Vec.new<PrintCmd>()
     let fits_stack: Vec<PrintCmd> = Vec.with_capacity<PrintCmd>(128u64)
     let pos: u32 = 0u32
+    let line_count: u32 = 0u32
 
     stack.push(PrintCmd { indent: 0u32, mode: Mode.Break, step: PrintStep.Doc { doc: root } })
 
@@ -58,6 +60,18 @@ pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
                     suffixes.len() != 0u64,
                 )
             },
+            PrintStep.IfMultiLineTail { start_line, multi, single } => {
+                let chosen = if line_count > start_line { multi } else { single }
+                if chosen.raw != 0u32 {
+                    stack.push(
+                        PrintCmd {
+                            indent: cmd.indent,
+                            mode: cmd.mode,
+                            step: PrintStep.Doc { doc: chosen },
+                        },
+                    )
+                }
+            },
             PrintStep.Doc { doc } => {
                 let idx = doc.raw.to_u64()
                 match arena.nodes[idx] {
@@ -68,7 +82,14 @@ pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
                         pos = pos + display_width(text, opts.indent_width)
                     },
                     DocNode.Verbatim { text } => {
-                        pos = emit_verbatim(mut out, text, nl, pos, opts.indent_width)
+                        pos = emit_verbatim(
+                            mut out,
+                            text,
+                            nl,
+                            pos,
+                            opts.indent_width,
+                            mut line_count,
+                        )
                     },
                     DocNode.Line => {
                         if cmd.mode is Mode.Flat {
@@ -80,6 +101,7 @@ pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
                         } else {
                             trim_trailing_spaces(mut out)
                             out.push(nl)
+                            line_count = line_count + 1u32
                             pos = emit_indent(mut out, cmd.indent, opts)
                         }
                     },
@@ -91,6 +113,7 @@ pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
                             } else {
                                 trim_trailing_spaces(mut out)
                                 out.push(nl)
+                                line_count = line_count + 1u32
                                 pos = emit_indent(mut out, cmd.indent, opts)
                             }
                         }
@@ -102,6 +125,7 @@ pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
                         } else {
                             trim_trailing_spaces(mut out)
                             out.push(nl)
+                            line_count = line_count + 1u32
                             pos = emit_indent(mut out, cmd.indent, opts)
                         }
                     },
@@ -113,6 +137,7 @@ pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
                             trim_trailing_spaces(mut out)
                             out.push(nl)
                             out.push(nl)
+                            line_count = line_count + 2u32
                             pos = emit_indent(mut out, cmd.indent, opts)
                         }
                     },
@@ -184,6 +209,28 @@ pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
                             )
                         }
                     },
+                    DocNode.IfMultiLine { header, multi, single } => {
+                        stack.push(
+                            PrintCmd {
+                                indent: cmd.indent,
+                                mode: cmd.mode,
+                                step: PrintStep.IfMultiLineTail {
+                                    start_line: line_count,
+                                    multi,
+                                    single,
+                                },
+                            },
+                        )
+                        if header.raw != 0u32 {
+                            stack.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: cmd.mode,
+                                    step: PrintStep.Doc { doc: header },
+                                },
+                            )
+                        }
+                    },
                     DocNode.Group { body, should_break } => {
                         if should_break {
                             stack.push(
@@ -214,6 +261,7 @@ pub fn print_doc(arena: DocArena, root: DocId, opts: PrintOptions) -> str {
                                 rem_width,
                                 opts.indent_width,
                                 suffixes.len() != 0u64,
+                                line_count,
                                 mut fits_stack,
                             )
                             let next_mode = if ok { Mode.Flat } else { Mode.Break }
@@ -384,7 +432,7 @@ priv fn fits_docs(
         work.push(PrintCmd { indent, mode: Mode.Flat, step: PrintStep.Doc { doc: a } })
     }
     let empty_rest: Vec<PrintCmd> = Vec.new<PrintCmd>()
-    fits_loop(arena, empty_rest, rem, indent_width, has_suffixes, mut work)
+    fits_loop(arena, empty_rest, rem, indent_width, has_suffixes, 0u32, mut work)
 }
 
 priv fn fits_group(
@@ -394,11 +442,12 @@ priv fn fits_group(
     rem: i64,
     indent_width: u8,
     has_suffixes: bool,
+    line_count: u32,
     mut work: Vec<PrintCmd>,
 ) -> bool {
     work.clear()
     work.push(first)
-    fits_loop(arena, outer_stack, rem, indent_width, has_suffixes, mut work)
+    fits_loop(arena, outer_stack, rem, indent_width, has_suffixes, line_count, mut work)
 }
 
 priv fn fits_loop(
@@ -407,6 +456,7 @@ priv fn fits_loop(
     rem_init: i64,
     indent_width: u8,
     has_suffixes_init: bool,
+    line_count: u32,
     mut work: Vec<PrintCmd>,
 ) -> bool {
     let rem = rem_init
@@ -433,6 +483,19 @@ priv fn fits_loop(
                             indent: cmd.indent,
                             mode: cmd.mode,
                             step: PrintStep.Doc { doc: arena.children[lo + n] },
+                        },
+                    )
+                }
+            },
+            PrintStep.IfMultiLineTail { start_line, multi, single } => {
+                // fits_loop returns before crossing any newline, so line_count matches print_doc
+                let chosen = if line_count > start_line { multi } else { single }
+                if chosen.raw != 0u32 {
+                    work.push(
+                        PrintCmd {
+                            indent: cmd.indent,
+                            mode: cmd.mode,
+                            step: PrintStep.Doc { doc: chosen },
                         },
                     )
                 }
@@ -522,6 +585,27 @@ priv fn fits_loop(
                             )
                         }
                     },
+                    DocNode.IfMultiLine { header, single, .. } => {
+                        // reaching past header without returning implies header stayed on one line
+                        if single.raw != 0u32 {
+                            work.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: cmd.mode,
+                                    step: PrintStep.Doc { doc: single },
+                                },
+                            )
+                        }
+                        if header.raw != 0u32 {
+                            work.push(
+                                PrintCmd {
+                                    indent: cmd.indent,
+                                    mode: cmd.mode,
+                                    step: PrintStep.Doc { doc: header },
+                                },
+                            )
+                        }
+                    },
                     DocNode.Group { body, should_break } => {
                         if should_break && cmd.mode is Mode.Flat { return false }
                         let gm = if should_break { Mode.Break } else { cmd.mode }
@@ -573,7 +657,14 @@ priv fn emit_indent(mut out: str, level: u32, opts: PrintOptions) -> u32 {
     level * opts.indent_width.to_u32()
 }
 
-priv fn emit_verbatim(mut out: str, text: str, nl: str, cur_pos: u32, indent_width: u8) -> u32 {
+priv fn emit_verbatim(
+    mut out: str,
+    text: str,
+    nl: str,
+    cur_pos: u32,
+    indent_width: u8,
+    mut line_count: u32,
+) -> u32 {
     let bytes: [u8] = text
     let n = bytes.len
     let start: u64 = 0u64
@@ -587,6 +678,7 @@ priv fn emit_verbatim(mut out: str, text: str, nl: str, cur_pos: u32, indent_wid
                 out.push(seg)
             }
             out.push(nl)
+            line_count = line_count + 1u32
             if b == '\r' && i + 1u64 < n && bytes[i + 1u64] == '\n' {
                 i = i + 2u64
             } else {

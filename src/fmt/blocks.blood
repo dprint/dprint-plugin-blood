@@ -49,9 +49,8 @@ pub fn flatten_block(
 /// Whether a `SurfaceExprKind.Block` renders as bare `{}` with no statements and no inner comments.
 pub fn is_empty_block_expr(ctx: FmtCtx, block_id: blood.SurfaceExprId) -> bool {
     let sp = ctx.tree.exprs[block_id.index()].span
-    let open_hi = sp.lo + 1u32
     let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
-    if ctx.trivia.has_in(open_hi, close_lo) { return false }
+    if ctx.trivia.has_before(close_lo) { return false }
     if ctx.tree.notes.empty_blocks.contains(block_id.index().to_u32()) { return true }
     let stmts = flatten_block(ctx.tree, ctx.tokens, block_id)
     stmts.len() == 0u64
@@ -79,7 +78,7 @@ pub fn fmt_block(
     }
 
     let is_single_tail = stmts.len() == 1u64 && !force_multiline
-        && !slice_has_newline(ctx.src, open_hi, close_lo) && !ctx.trivia.has_in(open_hi, close_lo)
+        && !slice_has_newline(ctx.src, open_hi, close_lo) && !ctx.trivia.has_before(close_lo)
         && (match stmts[0u64] {
             FlatStmt.Expr { .. } => true,
             _ => false,
