@@ -211,7 +211,7 @@
       }
     },
     "memberExpression.linePerExpression": {
-      "description": "Whether to place each chained method call on its own line when a multi-step call chain exceeds `lineWidth`.",
+      "description": "Whether to place each step of a wrapped member or method call chain on its own line.",
       "default": false,
       "type": "boolean",
       "x-example": {

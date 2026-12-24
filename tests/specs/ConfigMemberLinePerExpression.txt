@@ -15,14 +15,218 @@ pub fn run(items: Vec<i64>) -> i64 {
         .sum()
 }
 
-== uppercase member names never break before dot ==
-pub fn wrap(x: i64) -> Option<i64> {
-    Option.Some(x).map(|v| v + 1).map(|v| v * 2)
+== uppercase member names and qualified module paths stay attached ==
+pub fn wrap(x: i64, msg: str) fails { Err } {
+    let a = Option.Some(x).map(|v| v + 1).map(|v| v * 2)
+    let b = std.option.Option.Some(x).map(|v| v + 1).map(|v| v * 2)
+    std.sys.Stdio.write_out(msg)?
+    let _ = (a, b)
 }
 
 [expect]
-pub fn wrap(x: i64) -> Option<i64> {
-    Option.Some(x)
+pub fn wrap(x: i64, msg: str) fails { Err } {
+    let a = Option.Some(x)
         .map(|v| v + 1)
         .map(|v| v * 2)
+    let b = std.option.Option.Some(x)
+        .map(|v| v + 1)
+        .map(|v| v * 2)
+    std.sys.Stdio.write_out(msg)?
+    let _ = (a, b)
+}
+
+== raw uppercase member calls break idempotently ==
+pub fn raw_upper(items: Foo) {
+    let a = items.r#Some(1).map(|x| x + 1).filter(|x| x > 0).sum()
+    let b = items.r#Map(1).r#Filter(2).r#Collect(3).r#Done(4)
+    let c = items // keep comment
+        .r#Some(1)
+        .map(|x| x + 1)
+    let _ = (a, b, c)
+}
+
+[expect]
+pub fn raw_upper(items: Foo) {
+    let a = items
+        .r#Some(1)
+        .map(|x| x + 1)
+        .filter(|x| x > 0)
+        .sum()
+    let b = items
+        .r#Map(1)
+        .r#Filter(2)
+        .r#Collect(3)
+        .r#Done(4)
+    let c = items // keep comment
+        .r#Some(1)
+        .map(|x| x + 1)
+    let _ = (a, b, c)
+}
+
+== fallible chains with postfix question mark wrap each step ==
+pub fn fallible(a: A) -> i64 fails { E } {
+    let x = a.step_one()?.step_two()?.step_three()?.step_four()?
+    let y = a.step_one().step_two()?.step_three().step_four()
+    x + y
+}
+
+[expect]
+pub fn fallible(a: A) -> i64 fails { E } {
+    let x = a
+        .step_one()?
+        .step_two()?
+        .step_three()?
+        .step_four()?
+    let y = a
+        .step_one()
+        .step_two()?
+        .step_three()
+        .step_four()
+    x + y
+}
+
+== mixed field and method chains and pure field chains wrap ==
+pub fn mixed_fields(a: A, config: C, very_long_root: R) {
+    let x = a.first_step(1).field_name.second_step(2)
+    let y = a.first_step(1).second_step(2).field_name
+    let z = config.database.connection_pool.acquire()
+    let w = very_long_root.first_field.second_field.third_field
+    let _ = (x, y, z, w)
+}
+
+[expect]
+pub fn mixed_fields(
+    a: A,
+    config: C,
+    very_long_root: R,
+) {
+    let x = a
+        .first_step(1)
+        .field_name
+        .second_step(2)
+    let y = a
+        .first_step(1)
+        .second_step(2)
+        .field_name
+    let z = config
+        .database
+        .connection_pool
+        .acquire()
+    let w = very_long_root
+        .first_field
+        .second_field
+        .third_field
+    let _ = (x, y, z, w)
+}
+
+== index and slice steps stay attached to their preceding step ==
+pub fn indexed(a: A, matrix: M, raw: str, i: u64, j: u64) {
+    let x = a.items()[0].process().transform().finish()
+    let y = matrix[i][j].normalize().scale(2).clamp(0, 1)
+    let z = raw.as_bytes()[1..3].iter().map(|b| b).count()
+    let _ = (x, y, z)
+}
+
+[expect]
+pub fn indexed(
+    a: A,
+    matrix: M,
+    raw: str,
+    i: u64,
+    j: u64,
+) {
+    let x = a
+        .items()[0]
+        .process()
+        .transform()
+        .finish()
+    let y = matrix[i][j]
+        .normalize()
+        .scale(2)
+        .clamp(0, 1)
+    let z = raw
+        .as_bytes()[1..3]
+        .iter()
+        .map(|b| b)
+        .count()
+    let _ = (x, y, z)
+}
+
+== unbreakable uppercase and String steps stay indented after a broken step ==
+pub fn upper_mid(a: A) {
+    let x = a.foo().Bar(very_long_arg_1, very_long_arg_2).baz()
+    let y = a.foo().String(first_value).Substring(second_value).bar()
+    let _ = (x, y)
+}
+
+[expect]
+pub fn upper_mid(a: A) {
+    let x = a
+        .foo().Bar(
+            very_long_arg_1,
+            very_long_arg_2,
+        )
+        .baz()
+    let y = a
+        .foo().String(first_value).Substring(
+            second_value,
+        )
+        .bar()
+    let _ = (x, y)
+}
+
+== trailing closures and multi-line call arguments in chains ==
+pub fn closures_and_args(xs: Vec<i64>) {
+    let a = xs.filter { x => x > 0 }.map { x => x * 2 }.first()
+    let b = xs.map(|x| x + 1).fold(
+        0,
+        |acc, x| acc + x,
+    )
+    let _ = (a, b)
+}
+
+[expect]
+pub fn closures_and_args(xs: Vec<i64>) {
+    let a = xs
+        .filter { x => x > 0 }
+        .map { x => x * 2 }
+        .first()
+    let b = xs
+        .map(|x| x + 1)
+        .fold(
+            0,
+            |acc, x| acc + x,
+        )
+    let _ = (a, b)
+}
+
+== comments between chain steps are preserved ==
+pub fn commented(xs: Vec<i64>) -> i64 {
+    xs // start here
+        .iter() // iterate
+        // keep positive items
+        .filter(|x| x > 0)
+        .sum()
+}
+
+[expect]
+pub fn commented(xs: Vec<i64>) -> i64 {
+    xs // start here
+        .iter() // iterate
+        // keep positive items
+        .filter(|x| x > 0)
+        .sum()
+}
+
+== string interpolation keeps member chains flat ==
+pub fn interpolated(xs: Vec<i64>, items: Foo) -> str {
+    "res=${xs.iter().filter(|x| x > 0).map(|x| x * 2).sum()} ${items.r#Some(1)}"
+}
+
+[expect]
+pub fn interpolated(
+    xs: Vec<i64>,
+    items: Foo,
+) -> str {
+    "res=${xs.iter().filter(|x| x > 0).map(|x| x * 2).sum()} ${items.r#Some(1)}"
 }
