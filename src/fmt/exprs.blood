@@ -27,7 +27,7 @@ pub fn fmt_splice_value(
 ) -> dprint.blood.doc.DocId {
     let is_paren = (dollar_lo.to_u64() + 1u64) < ctx.src.len
         && ctx.src.byte(dollar_lo.to_u64() + 1u64) == '('
-    let inner = fmt_expr(mut ctx, expr)
+    let inner = fmt_expr_non_cond(mut ctx, expr)
     if is_paren {
         ctx.arena.triple(ctx.arena.text("$("), inner, ctx.arena.text(")"))
     } else {
@@ -56,6 +56,9 @@ priv fn fmt_expr_parens(
     ps: Vec<blood.TextSpan>,
     depth: u64,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     let sp = ps[depth]
     let open_hi = sp.lo + 1u32
     let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
@@ -208,7 +211,12 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
         },
         blood.SurfaceExprKind.Is { value, pat } => {
             let vdoc = fmt_expr(mut ctx, value)
+            let prev_cond = ctx.if_cond_mode
+            if prev_cond is IfCondMode.DirectExpr { prefer_fields } {
+                ctx.if_cond_mode = IfCondMode.DirectPat { prefer_fields }
+            }
             let pdoc = fmt_pat(mut ctx, pat)
+            ctx.if_cond_mode = prev_cond
             ctx.arena.triple(vdoc, ctx.arena.text(" is "), pdoc)
         },
         blood.SurfaceExprKind.Closure { params, ret, body } => {
@@ -266,7 +274,7 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
         },
         blood.SurfaceExprKind.QuoteRecord { head, fields } => {
             let hdoc = fmt_expr(mut ctx, head)
-            let fdoc = fmt_expr(mut ctx, fields)
+            let fdoc = fmt_expr_non_cond(mut ctx, fields)
             let open = if ctx.config.space_surrounding_properties { " { " } else { " {" }
             let close = if ctx.config.space_surrounding_properties { " }" } else { "}" }
             ctx.arena.concat([hdoc, ctx.arena.text(open), fdoc, ctx.arena.text(close)])
@@ -323,37 +331,37 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
         blood.SurfaceExprKind.Comprehension { item, pat, ty, source, end, filter } => {
             let parts: Vec<dprint.blood.doc.DocId> = [
                 ctx.arena.text("["),
-                fmt_expr(mut ctx, item),
+                fmt_expr_non_cond(mut ctx, item),
                 ctx.arena.text(" for "),
-                fmt_pat(mut ctx, pat),
+                fmt_pat_non_cond(mut ctx, pat),
             ]
             if ty is Option.Some(tid) {
                 parts.push(ctx.arena.text(": "))
                 parts.push(fmt_type(mut ctx, tid))
             }
             parts.push(ctx.arena.text(" in "))
-            parts.push(fmt_expr(mut ctx, source))
+            parts.push(fmt_expr_non_cond(mut ctx, source))
             if end is Option.Some(eid) {
                 match ctx.tree.notes.inclusive_bounds.lookup(eid.index().to_u32()) {
                     Option.Some(orig_end) => {
                         parts.push(ctx.arena.text("..="))
-                        parts.push(fmt_expr(mut ctx, orig_end))
+                        parts.push(fmt_expr_non_cond(mut ctx, orig_end))
                     },
                     Option.None => {
                         parts.push(ctx.arena.text(".."))
-                        parts.push(fmt_expr(mut ctx, eid))
+                        parts.push(fmt_expr_non_cond(mut ctx, eid))
                     },
                 }
             }
             if filter is Option.Some(fid) {
                 parts.push(ctx.arena.text(" if "))
-                parts.push(fmt_expr(mut ctx, fid))
+                parts.push(fmt_expr_non_cond(mut ctx, fid))
             }
             parts.push(ctx.arena.text("]"))
             ctx.arena.concat(parts)
         },
         blood.SurfaceExprKind.Repeat { value, len } => {
-            let vdoc = fmt_expr(mut ctx, value)
+            let vdoc = fmt_expr_non_cond(mut ctx, value)
             ctx.arena.triple(ctx.arena.text("["), vdoc, ctx.arena.text_owned("; ${len}]"))
         },
         blood.SurfaceExprKind.Tuple { items } => {
@@ -367,7 +375,7 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
             fmt_if_chain(mut ctx, id)
         },
         blood.SurfaceExprKind.Match { scrutinee, arms } => {
-            let sdoc = fmt_expr(mut ctx, scrutinee)
+            let sdoc = fmt_expr_non_cond(mut ctx, scrutinee)
             let header = ctx.arena.pair(ctx.arena.text("match "), sdoc)
             let arms_doc = fmt_match_arms(
                 mut ctx,
@@ -404,7 +412,7 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
         blood.SurfaceExprKind.For { pat, ty, access, start, end, body, otherwise } => {
             let hparts: Vec<dprint.blood.doc.DocId> = [
                 ctx.arena.text("for "),
-                fmt_pat(mut ctx, pat),
+                fmt_pat_non_cond(mut ctx, pat),
             ]
             if ty is Option.Some(tid) {
                 hparts.push(ctx.arena.text(": "))
@@ -412,16 +420,16 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
             }
             hparts.push(ctx.arena.text(" in "))
             hparts.push(ctx.binder_doc(access))
-            hparts.push(fmt_expr(mut ctx, start))
+            hparts.push(fmt_expr_non_cond(mut ctx, start))
             if end is Option.Some(eid) {
                 match ctx.tree.notes.inclusive_bounds.lookup(eid.index().to_u32()) {
                     Option.Some(orig_end) => {
                         hparts.push(ctx.arena.text("..="))
-                        hparts.push(fmt_expr(mut ctx, orig_end))
+                        hparts.push(fmt_expr_non_cond(mut ctx, orig_end))
                     },
                     Option.None => {
                         hparts.push(ctx.arena.text(".."))
-                        hparts.push(fmt_expr(mut ctx, eid))
+                        hparts.push(fmt_expr_non_cond(mut ctx, eid))
                     },
                 }
             }
@@ -458,7 +466,7 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
                         hparts.push(fmt_type(mut ctx, tid))
                     }
                     hparts.push(ctx.arena.text(" = "))
-                    hparts.push(fmt_expr(mut ctx, it.value))
+                    hparts.push(fmt_expr_non_cond(mut ctx, it.value))
                 }
                 hparts.push(ctx.arena.text(")"))
             }
@@ -468,7 +476,7 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
             ctx.attach_brace(header, bdoc, is_empty)
         },
         blood.SurfaceExprKind.While { cond, body } => {
-            let header = ctx.arena.pair(ctx.arena.text("while "), fmt_expr(mut ctx, cond))
+            let header = ctx.arena.pair(ctx.arena.text("while "), fmt_expr_non_cond(mut ctx, cond))
             let is_empty = is_empty_block_expr(ctx, body)
             let bdoc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
             ctx.attach_brace(header, bdoc, is_empty)
@@ -529,6 +537,19 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
             }
             let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
             let is_empty = arms.len() == 0u64 && !ctx.trivia.has_before(close_lo)
+            // 1-arm word `race_ok { x, }` needs its comma in `if` conditions where `brace_has_comma_arm` disambiguates it
+            let req_comma = match ctx.if_cond_mode {
+                IfCondMode.DirectExpr { prefer_fields } if ok_only && arms.len() == 1u64 => {
+                    let a0 = arms[0u64]
+                    (ctx.tree.exprs[a0.index()].kind is blood.SurfaceExprKind.Path)
+                        && (ctx.tree.notes.expr_parens.lookup(a0.index().to_u32()) is Option.None)
+                        && !(prefer_fields
+                            && (ctx.next_token_kind_at(sp.hi) is blood.Tok.Context {
+                                k: blood.ContextWord.Is,
+                            }))
+                },
+                _ => false,
+            }
             let adoc = fmt_expr_list_bounds(
                 mut ctx,
                 "{",
@@ -537,7 +558,7 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
                 open.hi,
                 close_lo,
                 true,
-                false,
+                req_comma,
                 ctx.force_brace_multiline(),
             )
             ctx.attach_brace(ctx.arena.text(kw), adoc, is_empty)
@@ -550,7 +571,7 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
         blood.SurfaceExprKind.WithTimeout { duration, body } => {
             let header = ctx.arena.triple(
                 ctx.arena.text("with_timeout("),
-                fmt_expr(mut ctx, duration),
+                fmt_expr_non_cond(mut ctx, duration),
                 ctx.arena.text(")"),
             )
             let is_empty = is_empty_block_expr(ctx, body)
@@ -614,7 +635,7 @@ priv fn fmt_format_string(
                 out.push(ctx.arena.text("$${"))
                 let prev_flat = ctx.flat_only
                 ctx.flat_only = true
-                let hdoc = fmt_expr(mut ctx, expr)
+                let hdoc = fmt_expr_non_cond(mut ctx, expr)
                 ctx.flat_only = prev_flat
                 out.push(ctx.arena.force_flat(hdoc))
                 out.push(ctx.arena.text("}"))
@@ -1158,7 +1179,7 @@ priv fn fmt_member_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.b
             blood.SurfaceExprKind.Index { index, .. } => {
                 // recover original un-hoisted index expression when inside compound assignment
                 let real_index = ctx.tree.notes.hoisted_indices.lookup(raw_step) ?? index
-                let idoc = fmt_expr(mut ctx, real_index)
+                let idoc = fmt_expr_non_cond(mut ctx, real_index)
                 let sdoc = ctx.arena.triple(ctx.arena.text("["), idoc, ctx.arena.text("]"))
                 if in_broken_tail { tail_parts.push(sdoc) } else { head_parts.push(sdoc) }
                 prev_hi = step_sp.hi
@@ -1166,18 +1187,18 @@ priv fn fmt_member_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.b
             blood.SurfaceExprKind.ByteSlice { lo, hi, .. } => {
                 let step_parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("[")]
                 if lo is Option.Some(lo_id) {
-                    step_parts.push(fmt_expr(mut ctx, lo_id))
+                    step_parts.push(fmt_expr_non_cond(mut ctx, lo_id))
                 }
                 match hi {
                     Option.Some(hi_id) => {
                         match ctx.tree.notes.inclusive_slice_his.lookup(hi_id.index().to_u32()) {
                             Option.Some(orig_hi) => {
                                 step_parts.push(ctx.arena.text("..="))
-                                step_parts.push(fmt_expr(mut ctx, orig_hi))
+                                step_parts.push(fmt_expr_non_cond(mut ctx, orig_hi))
                             },
                             Option.None => {
                                 step_parts.push(ctx.arena.text(".."))
-                                step_parts.push(fmt_expr(mut ctx, hi_id))
+                                step_parts.push(fmt_expr_non_cond(mut ctx, hi_id))
                             },
                         }
                     },
@@ -1385,6 +1406,9 @@ priv fn fmt_arg_list(
     close_lo: u32,
     pad_flat: bool,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     if args.len() == 0u64 {
         return ctx.empty_delimited(open_str, close_str, open_hi, close_lo)
     }
@@ -1445,7 +1469,7 @@ priv fn fmt_arg_list(
         prev_end = vsp.hi
     }
 
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         open_str,
         close_str,
@@ -1552,6 +1576,9 @@ priv fn fmt_brace_closure(
     arrow_hi: u32,
     paren_ret: bool,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
     let header_parts: Vec<dprint.blood.doc.DocId> = [ctx.arena.text("{ ")]
     if paren_ret {
@@ -1616,6 +1643,7 @@ priv fn fmt_construct(
     update: Option<blood.SurfaceExprId>,
     sp: blood.TextSpan,
 ) -> dprint.blood.doc.DocId {
+    let cond_mode = ctx.if_cond_mode
     let is_implicit = ctx.tree.exprs[head.index()].kind is blood.SurfaceExprKind.ImplicitVariant {
         name,
     }
@@ -1625,6 +1653,8 @@ priv fn fmt_construct(
     } else {
         ctx.arena.pair(fmt_expr(mut ctx, head), ctx.arena.text(" "))
     }
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = cond_mode }
     let head_hi = ctx.tree.exprs[head.index()].span.hi
     let open = ctx.find_punct_in(head_hi, sp.hi, blood.Punct.LBrace) ?? blood.TextSpan {
         lo: head_hi,
@@ -1687,7 +1717,18 @@ priv fn fmt_construct(
         trails.push(trail)
     }
 
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open.hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open.hi, entries[0u64].lo)
+    // 1-field shorthand `{ x }` inside an `if` condition needs a trailing comma whenever
+    // the parser requires `BraceShape.Fields` instead of `BraceShape.Shorthand`
+    let req_comma = match cond_mode {
+        IfCondMode.DirectExpr { prefer_fields } => !is_implicit && fields.len() == 1u64
+            && update is Option.None && fields[0u64].shorthand
+            && !(prefer_fields
+                && (ctx.next_token_kind_at(sp.hi) is blood.Tok.Context {
+                    k: blood.ContextWord.Is,
+                })),
+        _ => false,
+    }
     let brace_doc = ctx.finish_comma_list(
         "{",
         "}",
@@ -1698,7 +1739,7 @@ priv fn fmt_construct(
         trails,
         true,
         force_break,
-        false,
+        req_comma,
         true,
     )
     ctx.arena.pair(head_doc, brace_doc)
@@ -1743,6 +1784,9 @@ priv fn fmt_expr_list_bounds(
     req_comma: bool,
     extra_force_break: bool,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     if items.len() == 0u64 {
         return ctx.empty_delimited(open_str, close_str, open_hi, close_lo)
     }
@@ -1771,7 +1815,7 @@ priv fn fmt_expr_list_bounds(
         prev_end = isp.hi
     }
     let force_break = extra_force_break
-        || (entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo))
+        || (entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo))
     ctx.finish_comma_list(
         open_str,
         close_str,
@@ -1795,19 +1839,25 @@ priv fn fmt_if_chain(mut ctx: FmtCtx, root: blood.SurfaceExprId) -> dprint.blood
     loop {
         let expr = ctx.tree.exprs[cur.index()].clone()
         let blood.SurfaceExprKind.If { cond, then_branch, else_branch } = expr.kind else { break }
-        let header = if first {
+        let kw_doc = if first {
             first = false
-            let cond_doc = fmt_expr(mut ctx, cond)
-            ctx.arena.pair(ctx.arena.text("if "), cond_doc)
+            ctx.arena.text("if ")
         } else {
             let else_lo = match ctx.find_keyword_in(prev_hi, expr.span.lo, blood.Keyword.Else) {
                 Option.Some(s) => s.lo,
                 Option.None => expr.span.lo,
             }
             parts.push(ctx.next_control_flow_sep(prev_hi, else_lo))
-            let cond_doc = fmt_expr(mut ctx, cond)
-            ctx.arena.pair(ctx.arena.text("else if "), cond_doc)
+            ctx.arena.text("else if ")
         }
+        let prev_cond = ctx.if_cond_mode
+        let cond_lo = ctx.tree.exprs[cond.index()].span.lo
+        ctx.if_cond_mode = IfCondMode.DirectExpr {
+            prefer_fields: ctx.if_cond_prefers_fields(cond_lo),
+        }
+        let cond_doc = fmt_expr(mut ctx, cond)
+        ctx.if_cond_mode = prev_cond
+        let header = ctx.arena.pair(kw_doc, cond_doc)
         let keep_same_line = if_cond_requires_same_line_brace(ctx.tree, cond)
         let then_empty = is_empty_block_expr(ctx, then_branch)
         let then_doc = fmt_block(
@@ -1886,6 +1936,9 @@ priv fn fmt_match_arms(
     hi: u32,
     extra_force_break: bool,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     let open = ctx.find_punct_in(after_head, hi, blood.Punct.LBrace) ?? blood.TextSpan {
         lo: after_head,
         hi: after_head,
@@ -1936,7 +1989,7 @@ priv fn fmt_match_arms(
         trails.push(trail)
     }
 
-    let force_break = extra_force_break || slice_has_newline(ctx.src, open.hi, close_lo)
+    let force_break = extra_force_break || ctx.list_has_forced_break(open.hi, close_lo)
     ctx.finish_comma_list(
         "{",
         "}",
@@ -1969,6 +2022,9 @@ priv fn fmt_quote_match(
     arms: Vec<blood.SurfaceQuoteArm>,
     sp: blood.TextSpan,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     let sdoc = fmt_expr(mut ctx, scrutinee)
     let after_head = ctx.tree.exprs[scrutinee.index()].span.hi
     let open = ctx.find_punct_in(after_head, sp.hi, blood.Punct.LBrace) ?? blood.TextSpan {
@@ -2024,7 +2080,7 @@ priv fn fmt_quote_match(
     }
 
     let is_empty = arms.len() == 0u64 && !ctx.trivia.has_before(close_lo)
-    let force_break = ctx.force_brace_multiline() || slice_has_newline(ctx.src, open.hi, close_lo)
+    let force_break = ctx.force_brace_multiline() || ctx.list_has_forced_break(open.hi, close_lo)
     let arms_doc = ctx.finish_comma_list(
         "{",
         "}",
@@ -2055,4 +2111,18 @@ priv fn quote_arm_next_lo(
         },
         blood.SurfaceQuoteArm.Arm { arm } => tree.pats[arm.pat.index()].span.lo,
     }
+}
+
+priv fn fmt_expr_non_cond(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blood.doc.DocId {
+    let prev = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev }
+    fmt_expr(mut ctx, id)
+}
+
+priv fn fmt_pat_non_cond(mut ctx: FmtCtx, id: blood.SurfacePatId) -> dprint.blood.doc.DocId {
+    let prev = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev }
+    fmt_pat(mut ctx, id)
 }

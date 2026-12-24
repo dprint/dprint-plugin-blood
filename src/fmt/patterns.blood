@@ -16,6 +16,9 @@ priv fn fmt_pat_parens(
     ps: Vec<blood.TextSpan>,
     depth: u64,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     let sp = ps[depth]
     let open = ctx.arena.text("(")
     let close = ctx.arena.text(")")
@@ -97,6 +100,9 @@ priv fn fmt_pat_braced_fields(
     rest: bool,
     sp: blood.TextSpan,
 ) -> dprint.blood.doc.DocId {
+    let cond_mode = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = cond_mode }
     let open_hi = match ctx.find_punct_in(sp.lo, sp.hi, blood.Punct.LBrace) {
         Option.Some(s) => s.hi,
         Option.None => sp.lo,
@@ -157,9 +163,15 @@ priv fn fmt_pat_braced_fields(
         trails.push(trail)
     }
 
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
-    // trailing comma after `..` is omitted in flat mode and governed by config in multi-line mode
-    let req_comma = false
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
+    // 1-field shorthand `{ x }` in an `if` condition `is` pattern needs a trailing comma
+    // whenever `pat_fields_follow` requires `BraceShape.Fields` instead of `BraceShape.Shorthand`
+    let req_comma = match cond_mode {
+        IfCondMode.DirectPat { prefer_fields } => fields.len() == 1u64 && !rest
+            && fields[0u64].shorthand
+            && !pat_shorthand_follows_ok(ctx.next_token_kind_at(sp.hi), prefer_fields),
+        _ => false,
+    }
     let trailing_ok = !rest
     if !trailing_ok {
         // custom finish when ending in `..` so we never emit `{ .., }` when trailingCommas == Always
@@ -224,6 +236,9 @@ priv fn fmt_pat_positional_fields(
     fields: Vec<blood.SurfacePatField>,
     sp: blood.TextSpan,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     let open_hi = match ctx.find_punct_in(sp.lo, sp.hi, blood.Punct.LParen) {
         Option.Some(s) => s.hi,
         Option.None => sp.lo,
@@ -249,7 +264,7 @@ priv fn fmt_pat_positional_fields(
         trails.push(trail)
         prev_end = psp.hi
     }
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     ctx.finish_comma_list(
         "(",
         ")",
@@ -270,6 +285,9 @@ priv fn fmt_pat_tuple(
     items: Vec<blood.SurfacePatId>,
     sp: blood.TextSpan,
 ) -> dprint.blood.doc.DocId {
+    let prev_cond = ctx.if_cond_mode
+    ctx.if_cond_mode = IfCondMode.None
+    defer { ctx.if_cond_mode = prev_cond }
     let open_hi = sp.lo + 1u32
     let close_lo = if sp.hi > 0u32 { sp.hi - 1u32 } else { sp.hi }
     let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(items.len())
@@ -292,7 +310,7 @@ priv fn fmt_pat_tuple(
         trails.push(trail)
         prev_end = psp.hi
     }
-    let force_break = entries.len() > 0u64 && slice_has_newline(ctx.src, open_hi, entries[0u64].lo)
+    let force_break = entries.len() > 0u64 && ctx.list_has_forced_break(open_hi, entries[0u64].lo)
     // 1-element tuple patterns `(x,)` always keep their trailing comma
     let req_comma = items.len() == 1u64
     ctx.finish_comma_list(
@@ -333,4 +351,13 @@ priv fn fmt_pat_or(mut ctx: FmtCtx, alts: Vec<blood.SurfacePatId>) -> dprint.blo
         prev_hi = psp.hi
     }
     ctx.arena.group(ctx.arena.concat(parts))
+}
+
+priv fn pat_shorthand_follows_ok(after: blood.Tok, prefer_fields: bool) -> bool {
+    if after is blood.Tok.Punct { p: blood.Punct.And | blood.Punct.Or | blood.Punct.LBrace } {
+        return true
+    }
+    prefer_fields
+        && (after is blood.Tok.Context { k: blood.ContextWord.Is }
+            || after is blood.Tok.Punct { p: blood.Punct.Pipe })
 }

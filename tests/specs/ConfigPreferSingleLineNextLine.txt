@@ -1,0 +1,55 @@
+~~ preferSingleLine: true, bracePosition: nextLine ~~
+== bracePosition nextLine keeps declaration and control braces multi-line while collapsing other lists ==
+pub struct Point {
+    pub x: i64,
+    pub y: i64,
+}
+
+pub enum Color {
+    Red,
+    Green,
+}
+
+pub fn compute(
+    a: i64,
+    b: i64,
+) -> i64 {
+    let xs = [
+        a,
+        b,
+    ]
+    let p = Point {
+        x: a,
+        y: b,
+    }
+    let _ = (xs, p)
+    match a {
+        0 => b,
+        _ => a,
+    }
+}
+
+[expect]
+pub struct Point
+{
+    pub x: i64,
+    pub y: i64,
+}
+
+pub enum Color
+{
+    Red,
+    Green,
+}
+
+pub fn compute(a: i64, b: i64) -> i64
+{
+    let xs = [a, b]
+    let p = Point { x: a, y: b }
+    let _ = (xs, p)
+    match a
+    {
+        0 => b,
+        _ => a,
+    }
+}
