@@ -47,7 +47,8 @@
     "properties": [
       "bracePosition",
       "singleLineBlocks",
-      "contractsPosition"
+      "contractsPosition",
+      "blankLinesBetweenItems"
     ]
   }, {
     "title": "Control Flow",
@@ -197,6 +198,25 @@
           "    ensures result >= 0 {",
           "    a / b",
           "}"
+        ]
+      }
+    },
+    "blankLinesBetweenItems": {
+      "description": "Whether to always insert a blank line between consecutive top-level items (including compact `const`, `type`, `bundle`, and `@derive impl` declarations).",
+      "type": "string",
+      "default": "maintain",
+      "oneOf": [{
+        "const": "maintain",
+        "description": "Keeps consecutive compact declarations grouped without blank lines unless already separated in source."
+      }, {
+        "const": "always",
+        "description": "Always separates top-level items with a blank line."
+      }],
+      "x-example": {
+        "input": [
+          "pub const A: i64 = 1",
+          "pub const B: i64 = 2",
+          "pub type Id = u64"
         ]
       }
     },
