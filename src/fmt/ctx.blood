@@ -97,6 +97,38 @@ pub fn FmtCtx.rfind_punct_in(ctx: FmtCtx, lo: u32, hi: u32, want: blood.Punct) -
     Option.None
 }
 
+/// Find the byte span of the first token matching keyword `want` within `[lo, hi)`.
+pub fn FmtCtx.find_keyword_in(ctx: FmtCtx, lo: u32, hi: u32, want: blood.Keyword) -> Option<
+    blood.TextSpan,
+> {
+    let i = ctx.token_index_at_or_after(lo)
+    while i < ctx.tokens.len() {
+        let t = ctx.tokens[i]
+        if t.span.lo >= hi { return Option.None }
+        if t.kind is blood.Tok.Keyword { k } && k.eq(want) {
+            return Option.Some(t.span)
+        }
+        i = i + 1u64
+    }
+    Option.None
+}
+
+/// Find the byte span of the first token matching contextual word `want` within `[lo, hi)`.
+pub fn FmtCtx.find_context_in(ctx: FmtCtx, lo: u32, hi: u32, want: blood.ContextWord) -> Option<
+    blood.TextSpan,
+> {
+    let i = ctx.token_index_at_or_after(lo)
+    while i < ctx.tokens.len() {
+        let t = ctx.tokens[i]
+        if t.span.lo >= hi { return Option.None }
+        if t.kind is blood.Tok.Context { k } && k.eq(want) {
+            return Option.Some(t.span)
+        }
+        i = i + 1u64
+    }
+    Option.None
+}
+
 /// Format an identifier, preserving `r#` when originally written or when `name` is a reserved keyword.
 pub fn FmtCtx.ident_doc(mut ctx: FmtCtx, name: str, at_lo: u32) -> dprint.blood.doc.DocId {
     if is_raw_ident_at(ctx.src, at_lo) || is_hard_keyword(name) {
@@ -192,6 +224,45 @@ pub fn FmtCtx.attach_brace(
             let single = ctx.arena.pair(ctx.arena.text(" "), body)
             ctx.arena.if_multi_line(header, multi, single)
         },
+    }
+}
+
+/// Separator before a following `else` or `catch` control-flow keyword at `kw_lo`,
+/// draining any trailing comment on `prev_hi` and leading comments before `kw_lo`.
+pub fn FmtCtx.next_control_flow_sep(
+    mut ctx: FmtCtx,
+    prev_hi: u32,
+    kw_lo: u32,
+) -> dprint.blood.doc.DocId {
+    let trail = ctx.trailing_comment(prev_hi, kw_lo)
+    let lead = ctx.leading_comments(kw_lo, prev_hi, true)
+    if (trail is Option.Some) || lead.has_any {
+        let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
+        if trail is Option.Some(tc) {
+            parts.push(tc)
+        }
+        if lead.has_any {
+            let lead_starts_blank = lead.docs.len() > 0u64
+                && (ctx.arena.nodes[lead.docs[0u64].raw.to_u64()] is dprint.blood.doc.DocNode.BlankLine)
+            if !lead_starts_blank {
+                parts.push(ctx.arena.hard_line())
+            }
+            for d in lead.docs { parts.push(d) }
+            if !lead.ends_with_doc && ctx.lines.has_blank_line_between(lead.last_hi, kw_lo) {
+                parts.push(ctx.arena.blank_line())
+            } else {
+                parts.push(ctx.arena.hard_line())
+            }
+        } else {
+            // force a line break after a trailing line comment so the keyword is not commented out
+            parts.push(ctx.arena.hard_line())
+        }
+        return ctx.arena.concat(parts)
+    }
+    if !ctx.flat_only && (ctx.config.next_control_flow_position is NextControlFlowPosition.NextLine) {
+        ctx.arena.hard_line()
+    } else {
+        ctx.arena.text(" ")
     }
 }
 

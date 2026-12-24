@@ -31,16 +31,17 @@ To add configuration, specify a `"blood"` key in your `dprint.json`:
 }
 ```
 
-| Option                  | Default                | Description                                                                   |
-| ----------------------- | ---------------------- | ----------------------------------------------------------------------------- |
-| `lineWidth`             | `100`                  | Target maximum line width.                                                    |
-| `useTabs`               | `false`                | Indent with tabs instead of spaces.                                           |
-| `indentWidth`           | `4`                    | Number of spaces per indent level (or tab width when wrapping).               |
-| `newLineKind`           | `"auto"`               | `"auto"`, `"lf"`, or `"crlf"`.                                                |
-| `bracePosition`         | `"sameLine"`           | `"sameLine"`, `"nextLine"`, or `"sameLineUnlessHanging"`.                     |
-| `trailingCommas`        | `"onlyMultiLine"`      | `"never"`, `"always"`, or `"onlyMultiLine"`.                                  |
-| `ignoreNodeCommentText` | `"dprint-ignore"`      | Leading comment directive to leave the next item, member, or statement as-is. |
-| `ignoreFileCommentText` | `"dprint-ignore-file"` | Top-of-file comment directive to skip formatting the entire file.             |
+| Option                    | Default                | Description                                                                   |
+| ------------------------- | ---------------------- | ----------------------------------------------------------------------------- |
+| `lineWidth`               | `100`                  | Target maximum line width.                                                    |
+| `useTabs`                 | `false`                | Indent with tabs instead of spaces.                                           |
+| `indentWidth`             | `4`                    | Number of spaces per indent level (or tab width when wrapping).               |
+| `newLineKind`             | `"auto"`               | `"auto"`, `"lf"`, or `"crlf"`.                                                |
+| `bracePosition`           | `"sameLine"`           | `"sameLine"`, `"nextLine"`, or `"sameLineUnlessHanging"`.                     |
+| `nextControlFlowPosition` | `"sameLine"`           | `"sameLine"` or `"nextLine"` for `else` and `catch`.                          |
+| `trailingCommas`          | `"onlyMultiLine"`      | `"never"`, `"always"`, or `"onlyMultiLine"`.                                  |
+| `ignoreNodeCommentText`   | `"dprint-ignore"`      | Leading comment directive to leave the next item, member, or statement as-is. |
+| `ignoreFileCommentText`   | `"dprint-ignore-file"` | Top-of-file comment directive to skip formatting the entire file.             |
 
 Range formatting is supported, and files with syntax errors report the line and column of the error rather than reformatting invalid code.
 

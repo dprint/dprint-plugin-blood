@@ -135,6 +135,7 @@ Deno.test("wasm module has zero host imports and valid schema v4 metadata", () =
   assertEq(resolved.useTabs, false, "Default useTabs");
   assertEq(resolved.newLineKind, "auto", "Default newLineKind");
   assertEq(resolved.bracePosition, "sameLine", "Default bracePosition");
+  assertEq(resolved.nextControlFlowPosition, "sameLine", "Default nextControlFlowPosition");
   assertEq(resolved.trailingCommas, "onlyMultiLine", "Default trailingCommas");
   assertEq(resolved.ignoreNodeCommentText, "dprint-ignore", "Default ignoreNodeCommentText");
   assertEq(resolved.ignoreFileCommentText, "dprint-ignore-file", "Default ignoreFileCommentText");
@@ -150,7 +151,12 @@ Deno.test("wasm module has zero host imports and valid schema v4 metadata", () =
 });
 
 Deno.test("config diagnostics, global fallbacks, and override config", () => {
-  plugin.registerConfig(2, { trailingCommas: "bogus", bracePosition: "bogus", unknownKey: 123 }, {
+  plugin.registerConfig(2, {
+    trailingCommas: "bogus",
+    bracePosition: "bogus",
+    nextControlFlowPosition: "bogus",
+    unknownKey: 123,
+  }, {
     lineWidth: 80,
     useTabs: true,
   });
@@ -158,7 +164,7 @@ Deno.test("config diagnostics, global fallbacks, and override config", () => {
   assertEq(resolved.lineWidth, 80, "Global lineWidth fallback");
   assertEq(resolved.useTabs, true, "Global useTabs fallback");
   const diags = plugin.configDiagnostics(2);
-  assertEq(diags.length, 3, `Expected 3 diagnostics, got: ${JSON.stringify(diags)}`);
+  assertEq(diags.length, 4, `Expected 4 diagnostics, got: ${JSON.stringify(diags)}`);
 
   const formatted = plugin.formatText(2, "test.blood", "pub fn f() {\n    1\n}\n", {
     overrideConfig: { useTabs: false, indentWidth: 2 },

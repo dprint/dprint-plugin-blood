@@ -1,0 +1,67 @@
+~~ bracePosition: nextLine, nextControlFlowPosition: nextLine ~~
+== combined nextLine bracePosition and nextControlFlowPosition ==
+pub fn allman(x: i64, xs: [i64], opt: Option<i64>) -> i64 {
+    let Option.Some(v) = opt else { return 0 }
+    let p = foo() catch { _ => 0 }
+    if x > 0 {
+        1
+    }
+    // comment before else if
+    else if x < 0 {
+        -1
+    } else {
+        for item in xs {
+            if item == v { break item }
+        } else {
+            try {
+                p
+            } catch {
+                _ => 0,
+            }
+        }
+    }
+}
+
+[expect]
+pub fn allman(x: i64, xs: [i64], opt: Option<i64>) -> i64
+{
+    let Option.Some(v) = opt
+    else
+    {
+        return 0
+    }
+    let p = foo() catch
+    {
+        _ => 0,
+    }
+    if x > 0
+    {
+        1
+    }
+    // comment before else if
+    else if x < 0
+    {
+        -1
+    }
+    else
+    {
+        for item in xs
+        {
+            if item == v
+            {
+                break item
+            }
+        }
+        else
+        {
+            try
+            {
+                p
+            }
+            catch
+            {
+                _ => 0,
+            }
+        }
+    }
+}
