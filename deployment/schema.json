@@ -57,7 +57,8 @@
     "title": "Expressions",
     "description": "Wrapping and operator placement for expressions.",
     "properties": [
-      "operatorPosition"
+      "operatorPosition",
+      "binaryExpression.linePerExpression"
     ]
   }, {
     "title": "Punctuation",
@@ -176,6 +177,24 @@
         "const": "sameLine",
         "description": "Places the operator at the end of the current line."
       }],
+      "x-example": {
+        "input": [
+          "pub fn sum(",
+          "    first_computed_value: i64,",
+          "    second_computed_value: i64,",
+          "    third_computed_value: i64,",
+          "    fourth_computed_value: i64,",
+          "    fifth_computed_value: i64,",
+          ") -> i64 {",
+          "    first_computed_value + second_computed_value + third_computed_value + fourth_computed_value + fifth_computed_value",
+          "}"
+        ]
+      }
+    },
+    "binaryExpression.linePerExpression": {
+      "description": "Whether to place each operand of a wrapped binary expression on its own line.",
+      "default": false,
+      "type": "boolean",
       "x-example": {
         "input": [
           "pub fn sum(",

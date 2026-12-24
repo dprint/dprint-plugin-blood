@@ -1,0 +1,49 @@
+~~ binaryExpression.linePerExpression: true, operatorPosition: sameLine, lineWidth: 40 ~~
+== sameLine with linePerExpression puts one operand per line ==
+pub fn calc(alpha: i64, beta: i64, gamma: i64, delta: i64) -> i64 {
+    let short = alpha + beta
+    alpha + beta - gamma + delta + alpha + beta
+}
+
+[expect]
+pub fn calc(
+    alpha: i64,
+    beta: i64,
+    gamma: i64,
+    delta: i64,
+) -> i64 {
+    let short = alpha + beta
+    alpha +
+        beta -
+        gamma +
+        delta +
+        alpha +
+        beta
+}
+
+== sameLine with linePerExpression keeps mixed &&/|| symmetric and > leading ==
+pub fn logic(alpha: bool, beta: bool, gamma: bool, delta: bool, a: i64, b: i64, c_very_long_name: i64, d_very_long_name: i64) -> bool {
+    verify(a < b, c_very_long_name > d_very_long_name)
+    alpha && beta || gamma && delta || alpha && delta
+}
+
+[expect]
+pub fn logic(
+    alpha: bool,
+    beta: bool,
+    gamma: bool,
+    delta: bool,
+    a: i64,
+    b: i64,
+    c_very_long_name: i64,
+    d_very_long_name: i64,
+) -> bool {
+    verify(
+        a < b,
+        c_very_long_name
+            > d_very_long_name,
+    )
+    alpha && beta ||
+        gamma && delta ||
+        alpha && delta
+}
