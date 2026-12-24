@@ -16,6 +16,12 @@ pub enum TrailingCommas {
 }
 
 @derive(Eq, Copy)
+pub enum SemiColons {
+    Asi,
+    Prefer,
+}
+
+@derive(Eq, Copy)
 pub enum BracePosition {
     SameLine,
     NextLine,
@@ -55,6 +61,7 @@ pub struct FormatConfig {
     pub space_surrounding_properties: bool = true,
     pub prefer_single_line: bool = false,
     pub trailing_commas: TrailingCommas = TrailingCommas.OnlyMultiLine,
+    pub semi_colons: SemiColons = SemiColons.Asi,
     pub ignore_node_comment_text: str = "dprint-ignore",
     pub ignore_file_comment_text: str = "dprint-ignore-file",
 }
@@ -134,6 +141,7 @@ pub fn resolve_config_values(
         space_surrounding_properties: true,
         prefer_single_line: false,
         trailing_commas: TrailingCommas.OnlyMultiLine,
+        semi_colons: SemiColons.Asi,
         ignore_node_comment_text: "dprint-ignore",
         ignore_file_comment_text: "dprint-ignore-file",
     }
@@ -231,6 +239,15 @@ pub fn resolve_config_values(
                     "Found invalid value for 'trailingCommas'. Expected 'never', 'always', or 'onlyMultiLine'.",
                 ),
             }
+        } else if key == "semiColons" {
+            match parse_semi_colons_value(val) {
+                Option.Some(v) => cfg.semi_colons = v,
+                Option.None => push_diag(
+                    mut diags,
+                    key,
+                    "Found invalid value for 'semiColons'. Expected 'asi' or 'prefer'.",
+                ),
+            }
         } else if key == "ignoreNodeCommentText" {
             match val.as_str() {
                 Option.Some(s) => cfg.ignore_node_comment_text = s,
@@ -272,6 +289,8 @@ pub fn encode_config_json(cfg: FormatConfig) -> str {
     w.field_bool("preferSingleLine", cfg.prefer_single_line)
     w.key("trailingCommas")
     w.str(trailing_commas_str(cfg.trailing_commas))
+    w.key("semiColons")
+    w.str(semi_colons_str(cfg.semi_colons))
     w.key("ignoreNodeCommentText")
     w.str(cfg.ignore_node_comment_text)
     w.key("ignoreFileCommentText")
@@ -339,6 +358,13 @@ priv fn trailing_commas_str(tc: TrailingCommas) -> str {
         TrailingCommas.Never => "never",
         TrailingCommas.Always => "always",
         TrailingCommas.OnlyMultiLine => "onlyMultiLine",
+    }
+}
+
+priv fn semi_colons_str(sc: SemiColons) -> str {
+    match sc {
+        SemiColons.Asi => "asi",
+        SemiColons.Prefer => "prefer",
     }
 }
 
@@ -492,6 +518,17 @@ priv fn parse_trailing_commas_value(v: std.json.Value) -> Option<TrailingCommas>
     if s == "never" { Option.Some(TrailingCommas.Never) } else if s == "always" {
         Option.Some(TrailingCommas.Always)
     } else if s == "onlyMultiLine" { Option.Some(TrailingCommas.OnlyMultiLine) } else {
+        Option.None
+    }
+}
+
+priv fn parse_semi_colons_value(v: std.json.Value) -> Option<SemiColons> {
+    let Option.Some(s) = v.as_str() else { return Option.None }
+    if s == "asi" {
+        Option.Some(SemiColons.Asi)
+    } else if s == "prefer" {
+        Option.Some(SemiColons.Prefer)
+    } else {
         Option.None
     }
 }

@@ -1,0 +1,36 @@
+~~ semiColons: asi ~~
+== strips optional semicolons while keeping disambiguating and single-line splice semicolons ==
+namespace demo;
+
+pub const LIMIT: i64 = 10;
+pub type Score = i64;
+
+pub fn run(mut x: i64) -> i64 {
+    let a = x + LIMIT;
+    let q1 = quote { ..$stmts; };
+    let q2 = quote { xs.map { v => ..$stmts; } };
+    let q3 = quote {
+        ..$stmts;
+    };
+    let _ = (q1, q2, q3);
+    x = a;
+    x
+}
+
+[expect]
+namespace demo
+
+pub const LIMIT: i64 = 10
+pub type Score = i64
+
+pub fn run(mut x: i64) -> i64 {
+    let a = x + LIMIT
+    let q1 = quote { ..$stmts; }
+    let q2 = quote { xs.map { v => ..$stmts; } }
+    let q3 = quote {
+        ..$stmts
+    }
+    let _ = (q1, q2, q3)
+    x = a
+    x
+}

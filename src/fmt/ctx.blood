@@ -330,6 +330,11 @@ pub fn FmtCtx.list_has_forced_break(ctx: FmtCtx, lo: u32, hi: u32) -> bool {
     slice_has_newline(ctx.src, lo, hi)
 }
 
+/// Whether `semiColons: "prefer"` is active (emit optional trailing semicolons).
+pub fn FmtCtx.prefer_semi(ctx: FmtCtx) -> bool {
+    ctx.config.semi_colons is SemiColons.Prefer
+}
+
 /// Trailing comma doc honoring `config.trailing_commas` (and `required` for 1-element tuples).
 pub fn FmtCtx.trailing_comma_doc(mut ctx: FmtCtx, required: bool) -> dprint.blood.doc.DocId {
     if required {

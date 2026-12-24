@@ -1,0 +1,244 @@
+~~ semiColons: prefer ~~
+== emits trailing semicolons on declarations and statements while keeping value tails clean ==
+namespace demo
+
+pub const LIMIT: i64 = 10
+pub type Score = i64
+pub bundle All = { Io, Clock }
+
+pub trait Show {
+    fn show(x: i64) -> str
+}
+
+pub fn compute(mut x: i64, ok: bool) -> i64 {
+    let a = x + LIMIT
+    defer cleanup()
+    if !ok {
+        return 0
+    }
+    x = a + 1
+    x * 2
+}
+
+[expect]
+namespace demo;
+
+pub const LIMIT: i64 = 10;
+pub type Score = i64;
+pub bundle All = { Io, Clock };
+
+pub trait Show {
+    fn show(x: i64) -> str;
+}
+
+pub fn compute(mut x: i64, ok: bool) -> i64 {
+    let a = x + LIMIT;
+    defer cleanup();
+    if !ok {
+        return 0;
+    }
+    x = a + 1;
+    x * 2
+}
+
+== emits semicolons in single-line blocks and single-line or wrapping brace closures ==
+pub fn closures(mut x: i64, ok: bool) -> i64 {
+    if !ok { return 0 }
+    apply({ mut v => v = 1 })
+    apply({ => return 1 })
+    apply({ (mut v: i64) -> () => v += 1 })
+    let inc = { v => v + 1 }
+    apply({ mut state: LongStateType, mut core: LongCoreType, mut res: Option<u32> => res = state.attach(mut core, x) })
+    inc(x)
+}
+
+[expect]
+pub fn closures(mut x: i64, ok: bool) -> i64 {
+    if !ok { return 0; }
+    apply({ mut v => v = 1; });
+    apply({ => return 1; });
+    apply({ (mut v: i64) -> () => v += 1; });
+    let inc = { v => v + 1 };
+    apply(
+        { mut state: LongStateType, mut core: LongCoreType, mut res: Option<u32> =>
+            res = state.attach(mut core, x);
+        },
+    );
+    inc(x)
+}
+
+== handles let else, let assert, defer blocks, control-flow statements, and statement-like tails ==
+pub fn control_flow(opt: Option<i64>, xs: [i64]) -> i64 fails { Err } {
+    let Option.Some(v) = opt else {
+        return 0
+    }
+    let assert Option.Some(u) = opt
+    defer {
+        cleanup()
+    }
+    errdefer {
+        rollback()
+    }
+    errdefer release()
+    for item in xs {
+        if item == 0 {
+            continue
+        }
+        if item < 0 {
+            break
+        }
+        assert item > 0
+    }
+    let y = read_val() catch {
+        _ => 0,
+    }
+    read_val() catch {
+        _ => 0,
+    }
+    if v == 0 {
+        fail Err {}
+    }
+    let sum = u + y
+    sum += v
+    sum
+}
+
+[expect]
+pub fn control_flow(opt: Option<i64>, xs: [i64]) -> i64 fails { Err } {
+    let Option.Some(v) = opt else {
+        return 0;
+    }
+    let assert Option.Some(u) = opt;
+    defer {
+        cleanup()
+    }
+    errdefer {
+        rollback()
+    }
+    errdefer release();
+    for item in xs {
+        if item == 0 {
+            continue;
+        }
+        if item < 0 {
+            break;
+        }
+        assert item > 0;
+    }
+    let y = read_val() catch {
+        _ => 0,
+    };
+    read_val() catch {
+        _ => 0,
+    };
+    if v == 0 {
+        fail Err {};
+    }
+    let sum = u + y;
+    sum += v;
+    sum
+}
+
+== emits semicolons on layer, extern service, and intrinsic declarations ==
+pub extern service Libc {
+    pub fn write(fd: i32, @ptr data: [u8], len: u64) -> i64 = "write"
+    @objc("init")
+    pub fn init(obj: u64) -> u64
+    @c_symbol("errno")
+    pub fn errno_ptr() -> u64
+    @indirect
+    pub fn call_cb(fp: u64) -> i32
+}
+
+pub fn u64.wrapping_add(a: u64, b: u64) -> u64 = @intrinsic("wrapping_add")
+
+pub layer Clock.Fixed(start: u64): Clock {
+    let state: State = State.open(start)
+    defer State.close(move state)
+    errdefer {
+        State.rollback(state)
+    }
+
+    pub fn now_ns() -> u64 {
+        state.cur
+    }
+
+    ..
+}
+
+[expect]
+pub extern service Libc {
+    pub fn write(fd: i32, @ptr data: [u8], len: u64) -> i64 = "write";
+    @objc("init")
+    pub fn init(obj: u64) -> u64;
+    @c_symbol("errno")
+    pub fn errno_ptr() -> u64;
+    @indirect
+    pub fn call_cb(fp: u64) -> i32;
+}
+
+pub fn u64.wrapping_add(a: u64, b: u64) -> u64 = @intrinsic("wrapping_add");
+
+pub layer Clock.Fixed(start: u64): Clock {
+    let state: State = State.open(start);
+    defer State.close(move state);
+    errdefer {
+        State.rollback(state)
+    }
+
+    pub fn now_ns() -> u64 {
+        state.cur
+    }
+
+    ..
+}
+
+== preserves semicolons on quote splice lists and places semicolons before trailing comments ==
+pub const COUNT: i64 = 1 // count comment
+
+pub fn splices_and_comments(mut x: i64) -> i64 {
+    let a = quote { ..$stmts; } // single-line block splice
+    let b = quote {
+        ..$stmts
+    }
+    let c = quote { xs.map { v => ..$stmts; } }
+    let d = quote {
+        xs.map { v =>
+            ..$stmts
+        }
+    }
+    x = x + COUNT // assign comment
+    let _ = (a, b, c, d)
+    x // tail comment
+}
+
+[expect]
+pub const COUNT: i64 = 1; // count comment
+
+pub fn splices_and_comments(mut x: i64) -> i64 {
+    let a = quote { ..$stmts; }; // single-line block splice
+    let b = quote {
+        ..$stmts;
+    };
+    let c = quote { xs.map { v => ..$stmts; } };
+    let d = quote {
+        xs.map { v =>
+            ..$stmts;
+        }
+    };
+    x = x + COUNT; // assign comment
+    let _ = (a, b, c, d);
+    x // tail comment
+}
+
+== range formatting does not double-emit semicolons on semicolon-terminated items ==
+pub const KEEP: i64 = 1
+[|pub const FORMATTED:   i64   =   2;
+pub type Alias   =   i64;|]
+pub const AFTER: i64 = 3
+
+[expect]
+pub const KEEP: i64 = 1
+pub const FORMATTED: i64 = 2;
+pub type Alias = i64;
+pub const AFTER: i64 = 3

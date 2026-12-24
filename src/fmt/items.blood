@@ -59,6 +59,8 @@ pub fn fmt_file(mut ctx: FmtCtx) -> dprint.blood.doc.DocId {
         emit_top_sep(mut ctx, emitted_any, prev_hi, nsp.lo, false, lead, mut parts)
         if lead.has_ignore_node {
             parts.push(ctx.emit_verbatim_span(nsp.lo, nsp.hi))
+        } else if ctx.prefer_semi() {
+            parts.push(ctx.arena.text_owned("namespace ${ctx.tree.ns};"))
         } else {
             parts.push(ctx.arena.text_owned("namespace ${ctx.tree.ns}"))
         }
@@ -86,6 +88,8 @@ pub fn fmt_file(mut ctx: FmtCtx) -> dprint.blood.doc.DocId {
             emit_top_sep(mut ctx, emitted_any, prev_hi, sc.span.lo, true, lead, mut parts)
             if lead.has_ignore_node {
                 parts.push(ctx.emit_verbatim_span(sc.span.lo, sc.span.hi))
+            } else if ctx.prefer_semi() {
+                parts.push(ctx.arena.text_owned("namespace ${sc.ns};"))
             } else {
                 parts.push(ctx.arena.text_owned("namespace ${sc.ns}"))
             }
@@ -234,6 +238,9 @@ pub fn fmt_item(
                     parts.push(ctx.arena.text_owned(" = \"${sym.name}\""))
                 }
             }
+            if ctx.prefer_semi() {
+                parts.push(ctx.arena.text(";"))
+            }
         },
         blood.SurfaceItemKind.Struct { fields } => {
             let hparts: Vec<dprint.blood.doc.DocId> = [
@@ -293,6 +300,9 @@ pub fn fmt_item(
             parts.push(fmt_type(mut ctx, ty))
             parts.push(ctx.arena.text(" = "))
             parts.push(fmt_expr(mut ctx, value))
+            if ctx.prefer_semi() {
+                parts.push(ctx.arena.text(";"))
+            }
         },
         blood.SurfaceItemKind.Test { params, body, is_prop, guard } => {
             let hparts: Vec<dprint.blood.doc.DocId> = [
@@ -458,6 +468,9 @@ pub fn fmt_item(
             parts.push(fmt_type(mut ctx, ty))
             parts.push(ctx.arena.text(" = "))
             parts.push(fmt_expr(mut ctx, value))
+            if ctx.prefer_semi() {
+                parts.push(ctx.arena.text(";"))
+            }
         },
         blood.SurfaceItemKind.Bundle { items: bitems } => {
             parts.push(vis)
@@ -480,6 +493,9 @@ pub fn fmt_item(
                 blood.Punct.RBrace,
             ) ?? blood.TextSpan { lo: item.span.hi, hi: item.span.hi }
             parts.push(fmt_braced_type_list(mut ctx, bitems, open.hi, close.lo))
+            if ctx.prefer_semi() {
+                parts.push(ctx.arena.text(";"))
+            }
         },
         blood.SurfaceItemKind.Impl { generics, trait_ty, for_ty, members } => {
             let header = ctx.arena.concat(
@@ -539,11 +555,17 @@ pub fn fmt_item(
                 parts.push(ctx.arena.text(" where "))
                 parts.push(fmt_expr(mut ctx, r))
             }
+            if ctx.prefer_semi() {
+                parts.push(ctx.arena.text(";"))
+            }
         },
         blood.SurfaceItemKind.Cleanup { kind, action } => {
             let kw = if kind is blood.DeferKind.OnFail { "errdefer " } else { "defer " }
             parts.push(ctx.arena.text(kw))
             parts.push(fmt_expr(mut ctx, action))
+            if ctx.prefer_semi() && !expr_ends_in_block(ctx.tree, action) {
+                parts.push(ctx.arena.text(";"))
+            }
         },
     }
 
