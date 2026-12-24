@@ -267,7 +267,9 @@ priv fn fmt_expr_unparen(mut ctx: FmtCtx, id: blood.SurfaceExprId) -> dprint.blo
         blood.SurfaceExprKind.QuoteRecord { head, fields } => {
             let hdoc = fmt_expr(mut ctx, head)
             let fdoc = fmt_expr(mut ctx, fields)
-            ctx.arena.concat([hdoc, ctx.arena.text(" { "), fdoc, ctx.arena.text(" }")])
+            let open = if ctx.config.space_surrounding_properties { " { " } else { " {" }
+            let close = if ctx.config.space_surrounding_properties { " }" } else { "}" }
+            ctx.arena.concat([hdoc, ctx.arena.text(open), fdoc, ctx.arena.text(close)])
         },
         blood.SurfaceExprKind.SpliceField { base, name } => {
             let bdoc = fmt_expr(mut ctx, base)
