@@ -37,6 +37,7 @@ To add configuration, specify a `"blood"` key in your `dprint.json`:
 | `useTabs`               | `false`                | Indent with tabs instead of spaces.                                           |
 | `indentWidth`           | `4`                    | Number of spaces per indent level (or tab width when wrapping).               |
 | `newLineKind`           | `"auto"`               | `"auto"`, `"lf"`, or `"crlf"`.                                                |
+| `bracePosition`         | `"sameLine"`           | `"sameLine"`, `"nextLine"`, or `"sameLineUnlessHanging"`.                     |
 | `trailingCommas`        | `"onlyMultiLine"`      | `"never"`, `"always"`, or `"onlyMultiLine"`.                                  |
 | `ignoreNodeCommentText` | `"dprint-ignore"`      | Leading comment directive to leave the next item, member, or statement as-is. |
 | `ignoreFileCommentText` | `"dprint-ignore-file"` | Top-of-file comment directive to skip formatting the entire file.             |

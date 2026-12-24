@@ -15,11 +15,19 @@ pub enum TrailingCommas {
     OnlyMultiLine,
 }
 
+@derive(Eq, Copy)
+pub enum BracePosition {
+    SameLine,
+    NextLine,
+    SameLineUnlessHanging,
+}
+
 pub struct FormatConfig {
     pub line_width: u32 = 100u32,
     pub use_tabs: bool = false,
     pub indent_width: u8 = 4u8,
     pub new_line_kind: NewLineKind = NewLineKind.Auto,
+    pub brace_position: BracePosition = BracePosition.SameLine,
     pub trailing_commas: TrailingCommas = TrailingCommas.OnlyMultiLine,
     pub ignore_node_comment_text: str = "dprint-ignore",
     pub ignore_file_comment_text: str = "dprint-ignore-file",
@@ -91,6 +99,7 @@ pub fn resolve_config_values(
         use_tabs: g_use_tabs ?? false,
         indent_width: g_indent_width ?? 4u8,
         new_line_kind: g_new_line ?? NewLineKind.Auto,
+        brace_position: BracePosition.SameLine,
         trailing_commas: TrailingCommas.OnlyMultiLine,
         ignore_node_comment_text: "dprint-ignore",
         ignore_file_comment_text: "dprint-ignore-file",
@@ -122,6 +131,15 @@ pub fn resolve_config_values(
                     mut diags,
                     key,
                     "Found invalid value for 'newLineKind'. Expected 'auto', 'lf', 'crlf', or 'system'.",
+                ),
+            }
+        } else if key == "bracePosition" {
+            match parse_brace_position_value(val) {
+                Option.Some(v) => cfg.brace_position = v,
+                Option.None => push_diag(
+                    mut diags,
+                    key,
+                    "Found invalid value for 'bracePosition'. Expected 'sameLine', 'nextLine', or 'sameLineUnlessHanging'.",
                 ),
             }
         } else if key == "trailingCommas" {
@@ -160,6 +178,8 @@ pub fn encode_config_json(cfg: FormatConfig) -> str {
     w.field_u64("indentWidth", cfg.indent_width.to_u64())
     w.key("newLineKind")
     w.str(newline_kind_str(cfg.new_line_kind))
+    w.key("bracePosition")
+    w.str(brace_position_str(cfg.brace_position))
     w.key("trailingCommas")
     w.str(trailing_commas_str(cfg.trailing_commas))
     w.key("ignoreNodeCommentText")
@@ -191,6 +211,14 @@ priv fn newline_kind_str(kind: NewLineKind) -> str {
         NewLineKind.Auto => "auto",
         NewLineKind.LineFeed => "lf",
         NewLineKind.CarriageReturnLineFeed => "crlf",
+    }
+}
+
+priv fn brace_position_str(bp: BracePosition) -> str {
+    match bp {
+        BracePosition.SameLine => "sameLine",
+        BracePosition.NextLine => "nextLine",
+        BracePosition.SameLineUnlessHanging => "sameLineUnlessHanging",
     }
 }
 
@@ -295,6 +323,19 @@ priv fn parse_newline_value(v: std.json.Value) -> Option<NewLineKind> {
     if s == "auto" { Option.Some(NewLineKind.Auto) } else if s == "lf" || s == "system" {
         Option.Some(NewLineKind.LineFeed)
     } else if s == "crlf" { Option.Some(NewLineKind.CarriageReturnLineFeed) } else { Option.None }
+}
+
+priv fn parse_brace_position_value(v: std.json.Value) -> Option<BracePosition> {
+    let Option.Some(s) = v.as_str() else { return Option.None }
+    if s == "sameLine" {
+        Option.Some(BracePosition.SameLine)
+    } else if s == "nextLine" {
+        Option.Some(BracePosition.NextLine)
+    } else if s == "sameLineUnlessHanging" {
+        Option.Some(BracePosition.SameLineUnlessHanging)
+    } else {
+        Option.None
+    }
 }
 
 priv fn parse_trailing_commas_value(v: std.json.Value) -> Option<TrailingCommas> {
