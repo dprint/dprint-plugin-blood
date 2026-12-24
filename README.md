@@ -38,6 +38,7 @@ To add configuration, specify a `"blood"` key in your `dprint.json`:
 | `indentWidth`                        | `4`                    | Number of spaces per indent level (or tab width when wrapping).                    |
 | `newLineKind`                        | `"auto"`               | `"auto"`, `"lf"`, or `"crlf"`.                                                     |
 | `bracePosition`                      | `"sameLine"`           | `"sameLine"`, `"nextLine"`, or `"sameLineUnlessHanging"`.                          |
+| `singleLineBlocks`                   | `"maintain"`           | `"maintain"`, `"never"`, or `"prefer"` for single-expression `{ ... }` blocks.     |
 | `nextControlFlowPosition`            | `"sameLine"`           | `"sameLine"` or `"nextLine"` for `else` and `catch`.                               |
 | `operatorPosition`                   | `"nextLine"`           | `"nextLine"` or `"sameLine"` for wrapped binary operators.                         |
 | `binaryExpression.linePerExpression` | `false`                | Place every operand of a wrapped binary expression on its own line.                |

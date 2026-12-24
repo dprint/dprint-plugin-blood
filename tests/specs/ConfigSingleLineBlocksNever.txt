@@ -1,0 +1,92 @@
+~~ singleLineBlocks: never ~~
+== expands single-line blocks and brace closures to multi-line ==
+pub fn add(a: i64, b: i64) -> i64 { a + b }
+
+pub fn empty() {}
+
+pub fn check(x: i64) -> i64 {
+    let e = { => }
+    let f = { v => v + 1 }
+    let g = { => 42 }
+    let h = { (v: i64) -> i64 => v * 2 }
+    let _ = (e, g, h)
+    if x > 0 { f(x) } else { 0 }
+}
+
+[expect]
+pub fn add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+pub fn empty() {}
+
+pub fn check(x: i64) -> i64 {
+    let e = { => }
+    let f = { v =>
+        v + 1
+    }
+    let g = { =>
+        42
+    }
+    let h = { (v: i64) -> i64 =>
+        v * 2
+    }
+    let _ = (e, g, h)
+    if x > 0 {
+        f(x)
+    } else {
+        0
+    }
+}
+
+== expands single-line splice blocks and closures without trailing semicolons ==
+pub fn splices() {
+    let a = quote { ..$stmts; }
+    let b = quote { xs.map { x => ..$stmts; } }
+    let c = quote { schedule({ => ..$stmts; }) }
+    let _ = (a, b, c)
+}
+
+[expect]
+pub fn splices() {
+    let a = quote {
+        ..$stmts
+    }
+    let b = quote {
+        xs.map { x =>
+            ..$stmts
+        }
+    }
+    let c = quote {
+        schedule(
+            { =>
+                ..$stmts
+            },
+        )
+    }
+    let _ = (a, b, c)
+}
+
+== keeps string interpolation blocks and closures flat ==
+pub fn interp(x: i64, xs: Vec<i64>) -> (str, str, str, str) {
+    let a = "${if x > 0 { 1 } else { 2 }}"
+    let b = "${if x > 0 {
+        1
+    } else {
+        2
+    }}"
+    let c = "${xs.map { v => v + 1 }}"
+    let d = "${quote { xs.map { x =>
+        ..$stmts
+    } }}"
+    (a, b, c, d)
+}
+
+[expect]
+pub fn interp(x: i64, xs: Vec<i64>) -> (str, str, str, str) {
+    let a = "${if x > 0 { 1 } else { 2 }}"
+    let b = "${if x > 0 { 1 } else { 2 }}"
+    let c = "${xs.map { v => v + 1 }}"
+    let d = "${quote { xs.map { x => ..$stmts; } }}"
+    (a, b, c, d)
+}

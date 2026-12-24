@@ -1,0 +1,88 @@
+~~ singleLineBlocks: maintain ~~
+== preserves single-line and multi-line choice on blocks and brace closures ==
+pub fn single(a: i64, b: i64) -> i64 { a + b }
+
+pub fn multi(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+pub fn closures(x: i64) -> i64 {
+    let f = { v => v + 1 }
+    let g = { => 42 }
+    let h = { (v: i64) -> i64 =>
+        v * 2
+    }
+    let _ = (g, h)
+    if x > 0 { f(x) } else {
+        0
+    }
+}
+
+[expect]
+pub fn single(a: i64, b: i64) -> i64 { a + b }
+
+pub fn multi(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+pub fn closures(x: i64) -> i64 {
+    let f = { v => v + 1 }
+    let g = { => 42 }
+    let h = { (v: i64) -> i64 =>
+        v * 2
+    }
+    let _ = (g, h)
+    if x > 0 { f(x) } else {
+        0
+    }
+}
+
+== keeps string interpolation holes flat consistently with never and prefer ==
+pub fn interp(x: i64, xs: Vec<i64>) -> (str, str, str) {
+    let a = "${if x > 0 {
+        1
+    } else {
+        2
+    }}"
+    let b = "${xs.map { v =>
+        v + 1
+    }}"
+    let c = """
+    hello ${if x > 0 {
+        1
+    } else {
+        2
+    }}
+    """
+    (a, b, c)
+}
+
+[expect]
+pub fn interp(x: i64, xs: Vec<i64>) -> (str, str, str) {
+    let a = "${if x > 0 { 1 } else { 2 }}"
+    let b = "${xs.map { v => v + 1 }}"
+    let c = """
+    hello ${if x > 0 { 1 } else { 2 }}
+    """
+    (a, b, c)
+}
+
+== preserves semicolon on single-line splices and drops it when overflowing ==
+pub fn splices() {
+    let a = quote { ..$stmts; }
+    let b = quote { xs.map { x => ..$stmts; } }
+    let overflow = quote { xs.map { x => ..$very_long_spliced_statement_list_identifier_that_exceeds_one_hundred_columns; } }
+    let _ = (a, b, overflow)
+}
+
+[expect]
+pub fn splices() {
+    let a = quote { ..$stmts; }
+    let b = quote { xs.map { x => ..$stmts; } }
+    let overflow = quote {
+        xs.map { x =>
+            ..$very_long_spliced_statement_list_identifier_that_exceeds_one_hundred_columns
+        }
+    }
+    let _ = (a, b, overflow)
+}

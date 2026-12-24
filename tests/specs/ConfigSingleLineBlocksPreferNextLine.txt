@@ -1,0 +1,43 @@
+~~ singleLineBlocks: prefer, bracePosition: nextLine ~~
+== nextLine overrides singleLineBlocks on declarations and control flow while inline closures collapse ==
+pub fn add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+pub fn check(x: i64) -> i64 {
+    let f = { v =>
+        v + 1
+    }
+    let q = quote {
+        ..$stmts
+    }
+    let _ = q
+    if x > 0 {
+        f(x)
+    } else {
+        0
+    }
+}
+
+[expect]
+pub fn add(a: i64, b: i64) -> i64
+{
+    a + b
+}
+
+pub fn check(x: i64) -> i64
+{
+    let f = { v => v + 1 }
+    let q = quote
+    {
+        ..$stmts
+    }
+    let _ = q
+    if x > 0
+    {
+        f(x)
+    } else
+    {
+        0
+    }
+}

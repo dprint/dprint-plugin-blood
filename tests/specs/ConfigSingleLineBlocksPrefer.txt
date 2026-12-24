@@ -1,0 +1,218 @@
+~~ singleLineBlocks: prefer ~~
+== collapses short multi-line single-expression blocks and brace closures ==
+pub fn add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+pub fn check(x: i64) -> i64 {
+    let f = { v =>
+        v + 1
+    }
+    let g = { =>
+        42
+    }
+    let h = { (v: i64) -> i64 =>
+        v * 2
+    }
+    let _ = (g, h)
+    if x > 0 {
+        f(x)
+    } else {
+        0
+    }
+}
+
+pub fn with_comment(x: i64) -> i64 {
+    // keep multi-line
+    x + 1
+}
+
+[expect]
+pub fn add(a: i64, b: i64) -> i64 { a + b }
+
+pub fn check(x: i64) -> i64 {
+    let f = { v => v + 1 }
+    let g = { => 42 }
+    let h = { (v: i64) -> i64 => v * 2 }
+    let _ = (g, h)
+    if x > 0 { f(x) } else { 0 }
+}
+
+pub fn with_comment(x: i64) -> i64 {
+    // keep multi-line
+    x + 1
+}
+
+== preserves required semicolon on single-line splice lists and omits it on overflow ==
+pub fn splices() {
+    let a = quote {
+        ..$stmts
+    }
+    let b = quote {
+        xs.map { x =>
+            ..$stmts
+        }
+    }
+    let c = quote {
+        schedule({ =>
+            ..$stmts
+        })
+    }
+    let d = quote {
+        xs.map { (x: i64) -> i64 =>
+            ..$stmts
+        }
+    }
+    let overflow_block = quote {
+        ..$very_long_spliced_statement_list_identifier_that_definitely_exceeds_one_hundred_columns
+    }
+    let overflow_closure = quote {
+        xs.map { x =>
+            ..$very_long_spliced_statement_list_identifier_that_exceeds_one_hundred_columns_too
+        }
+    }
+    let _ = (a, b, c, d, overflow_block, overflow_closure)
+}
+
+[expect]
+pub fn splices() {
+    let a = quote { ..$stmts; }
+    let b = quote { xs.map { x => ..$stmts; } }
+    let c = quote { schedule({ => ..$stmts; }) }
+    let d = quote { xs.map { (x: i64) -> i64 => ..$stmts; } }
+    let overflow_block = quote {
+        ..$very_long_spliced_statement_list_identifier_that_definitely_exceeds_one_hundred_columns
+    }
+    let overflow_closure = quote {
+        xs.map { x =>
+            ..$very_long_spliced_statement_list_identifier_that_exceeds_one_hundred_columns_too
+        }
+    }
+    let _ = (a, b, c, d, overflow_block, overflow_closure)
+}
+
+== keeps comments before opening braces or closure arrows inside the body ==
+pub fn with_header_comment() // header comment
+{
+    1
+}
+
+pub fn with_ignore_before_brace() // dprint-ignore
+{
+    1
+}
+
+pub fn after_ignore() -> i64 { 1   +   2 }
+
+pub fn control_and_closure(c: bool) -> i64 {
+    let x = if c // cond comment
+    {
+        1
+    } else // else comment
+    {
+        2
+    }
+    let g = {
+        // param comment
+        v =>
+        v + 1
+    }
+    let _ = g
+    x
+}
+
+[expect]
+pub fn with_header_comment() {
+    // header comment
+
+    1
+}
+
+pub fn with_ignore_before_brace() {
+    // dprint-ignore
+
+    1
+}
+
+pub fn after_ignore() -> i64 { 1 + 2 }
+
+pub fn control_and_closure(c: bool) -> i64 {
+    let x = if c {
+        // cond comment
+
+        1
+    } else {
+        // else comment
+
+        2
+    }
+    let g = { v =>
+        // param comment
+
+        v + 1
+    }
+    let _ = g
+    x
+}
+
+== keeps overflowing blocks, closures, and single-statement declarations multi-line ==
+pub fn too_long(first_argument: i64, second_argument: i64) -> i64 {
+    first_argument + second_argument + extra_offset_value_making_line_exceed_width
+}
+
+pub fn nested_overflow(first_flag: bool, second_flag: bool) -> i64 {
+    if first_flag && second_flag { primary_result_value } else { fallback_result_value }
+}
+
+pub fn long_closure() {
+    let f = { (first_parameter: i64, second_parameter: i64) -> i64 =>
+        first_parameter + second_parameter + extra_offset
+    }
+    let _ = f
+}
+
+pub fn single_stmts(opt: Option<i64>) {
+    if true {
+        let x = 1
+    }
+    if true {
+        let assert Option.Some(v) = opt
+    }
+    if true {
+        defer cleanup()
+    }
+    if true {
+        errdefer rollback()
+    }
+}
+
+[expect]
+pub fn too_long(first_argument: i64, second_argument: i64) -> i64 {
+    first_argument + second_argument + extra_offset_value_making_line_exceed_width
+}
+
+pub fn nested_overflow(first_flag: bool, second_flag: bool) -> i64 {
+    if first_flag && second_flag { primary_result_value } else { fallback_result_value }
+}
+
+pub fn long_closure() {
+    let f = { (first_parameter: i64, second_parameter: i64) -> i64 =>
+        first_parameter + second_parameter + extra_offset
+    }
+    let _ = f
+}
+
+pub fn single_stmts(opt: Option<i64>) {
+    if true {
+        let x = 1
+    }
+    if true {
+        let assert Option.Some(v) = opt
+    }
+    if true {
+        defer cleanup()
+    }
+    if true {
+        errdefer rollback()
+    }
+}

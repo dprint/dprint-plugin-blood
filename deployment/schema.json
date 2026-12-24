@@ -45,7 +45,8 @@
     "title": "Declarations & Blocks",
     "description": "Placement of braces and block formatting.",
     "properties": [
-      "bracePosition"
+      "bracePosition",
+      "singleLineBlocks"
     ]
   }, {
     "title": "Control Flow",
@@ -140,6 +141,30 @@
           "    b: i64,",
           ") -> i64 {",
           "    a + b",
+          "}"
+        ]
+      }
+    },
+    "singleLineBlocks": {
+      "description": "How to format single-expression blocks and brace closures (`{ expr }`).",
+      "type": "string",
+      "default": "maintain",
+      "oneOf": [{
+        "const": "maintain",
+        "description": "Keeps originally single-line blocks on one line when they fit and keeps multi-line blocks multi-line."
+      }, {
+        "const": "never",
+        "description": "Always expands non-empty blocks onto multiple lines."
+      }, {
+        "const": "prefer",
+        "description": "Collapses single-expression blocks onto one line when they fit within `lineWidth`."
+      }],
+      "x-example": {
+        "input": [
+          "pub fn add(a: i64, b: i64) -> i64 { a + b }",
+          "",
+          "pub fn sub(a: i64, b: i64) -> i64 {",
+          "    a - b",
           "}"
         ]
       }

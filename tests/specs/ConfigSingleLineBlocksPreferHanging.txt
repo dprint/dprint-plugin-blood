@@ -1,0 +1,20 @@
+~~ singleLineBlocks: prefer, bracePosition: sameLineUnlessHanging, lineWidth: 50 ~~
+== collapses non-hanging single-expression bodies and expands bodies under hanging headers ==
+pub fn add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+pub fn long_fn_name(first_arg: i64, second_arg: i64) -> i64 {
+    first_arg + second_arg
+}
+
+[expect]
+pub fn add(a: i64, b: i64) -> i64 { a + b }
+
+pub fn long_fn_name(
+    first_arg: i64,
+    second_arg: i64,
+) -> i64
+{
+    first_arg + second_arg
+}
