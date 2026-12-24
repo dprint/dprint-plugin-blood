@@ -1,0 +1,39 @@
+~~ contractsPosition: sameLine, bracePosition: nextLine, semiColons: prefer ~~
+== combines sameLine contracts with nextLine braces and prefer semicolons ==
+pub fn div(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures result >= 0 {
+    a / b
+}
+
+pub fn with_comment_before_brace(a: i64, b: i64) -> i64
+    requires b != 0 // nonzero
+{
+    a / b
+}
+
+pub trait Calc {
+    fn div(a: i64, b: i64) -> i64
+        requires b != 0
+        ensures result >= 0
+    fn rem(a: i64, b: i64) -> i64
+        requires b != 0 // nonzero
+}
+
+[expect]
+pub fn div(a: i64, b: i64) -> i64 requires b != 0 ensures result >= 0
+{
+    a / b
+}
+
+pub fn with_comment_before_brace(a: i64, b: i64) -> i64
+    requires b != 0 // nonzero
+{
+    a / b
+}
+
+pub trait Calc
+{
+    fn div(a: i64, b: i64) -> i64 requires b != 0 ensures result >= 0;
+    fn rem(a: i64, b: i64) -> i64 requires b != 0; // nonzero
+}

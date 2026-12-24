@@ -19,3 +19,98 @@ pub fn div(a: i64, b: i64) -> i64
     ensures result >= 0 {
     a / b
 }
+
+== preserves comments before, between, and trailing on contract clauses ==
+pub fn div(a: i64, b: i64) -> i64 // returns quotient
+    // divisor must be non-zero
+    requires b != 0 // nonzero
+    // result is non-negative
+    ensures result >= 0 {
+    a / b
+}
+
+pub fn guarded(b: i64) -> i64
+    // must be ready
+    requires ready()
+    ensures b != 0 // checked
+{
+    b
+}
+
+pub fn standalone_before_brace(b: i64) -> i64
+    requires b != 0
+    // body note
+{
+    b
+}
+
+[expect]
+pub fn div(a: i64, b: i64) -> i64 // returns quotient
+    // divisor must be non-zero
+    requires b != 0 // nonzero
+    // result is non-negative
+    ensures result >= 0 {
+    a / b
+}
+
+pub fn guarded(b: i64) -> i64
+    // must be ready
+    requires ready()
+    ensures b != 0 // checked
+{
+    b
+}
+
+pub fn standalone_before_brace(b: i64) -> i64
+    requires b != 0
+    // body note
+{
+    b
+}
+
+== formats trait and service signatures with contracts and comments ==
+pub trait Div {
+    fn div(a: i64, b: i64) -> i64 requires b != 0 ensures result >= 0
+    fn rem(a: i64, b: i64) -> i64
+        // divisor check
+        requires b != 0 // nonzero
+        ensures result >= 0 // nonneg
+}
+
+pub service Calc {
+    fn sqrt(x: i64) -> i64 requires x >= 0
+}
+
+[expect]
+pub trait Div {
+    fn div(a: i64, b: i64) -> i64
+        requires b != 0
+        ensures result >= 0
+    fn rem(a: i64, b: i64) -> i64
+        // divisor check
+        requires b != 0 // nonzero
+        ensures result >= 0 // nonneg
+}
+
+pub service Calc {
+    fn sqrt(x: i64) -> i64
+        requires x >= 0
+}
+
+== formats multi-line contract expressions ==
+pub fn div(a: i64, b: i64) -> i64 requires b != 0 ensures { r =>
+    let ok = r >= 0
+    ok
+} {
+    a / b
+}
+
+[expect]
+pub fn div(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures { r =>
+        let ok = r >= 0
+        ok
+    } {
+    a / b
+}

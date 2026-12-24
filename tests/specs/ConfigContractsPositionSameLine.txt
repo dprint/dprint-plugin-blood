@@ -10,3 +10,129 @@ pub fn div(a: i64, b: i64) -> i64
 pub fn div(a: i64, b: i64) -> i64 requires b != 0 ensures result >= 0 {
     a / b
 }
+
+== wraps contracts onto indented lines when signature and contracts exceed lineWidth ==
+pub fn compute_checked_quotient(numerator: i64, denominator: i64) -> i64 requires denominator != 0 ensures result >= 0 {
+    numerator / denominator
+}
+
+[expect]
+pub fn compute_checked_quotient(numerator: i64, denominator: i64) -> i64
+    requires denominator != 0
+    ensures result >= 0 {
+    numerator / denominator
+}
+
+== forces multi-line layout and preserves comments around contracts ==
+pub fn div(a: i64, b: i64) -> i64
+    // divisor must be non-zero
+    requires b != 0
+    // result is non-negative
+    ensures result >= 0 {
+    a / b
+}
+
+pub fn trail_between(ok: bool) -> i64
+    requires ok // must hold
+    ensures true {
+    1
+}
+
+pub fn leading_with_single_line_body(ok: bool) -> i64
+    // must be ok
+    requires ok { 1 }
+pub fn next_fn() -> i64 { 2 }
+
+pub fn sig_and_final_trail(a: i64, b: i64) -> i64 // returns quotient
+    requires b != 0 // nonzero
+{
+    a / b
+}
+
+pub fn comment_between_kw_and_cond(b: i64) -> i64
+    requires // check divisor
+        b != 0 {
+    b
+}
+
+[expect]
+pub fn div(a: i64, b: i64) -> i64
+    // divisor must be non-zero
+    requires b != 0
+    // result is non-negative
+    ensures result >= 0 {
+    a / b
+}
+
+pub fn trail_between(ok: bool) -> i64
+    requires ok // must hold
+    ensures true {
+    1
+}
+
+pub fn leading_with_single_line_body(ok: bool) -> i64
+    // must be ok
+    requires ok { 1 }
+
+pub fn next_fn() -> i64 { 2 }
+
+pub fn sig_and_final_trail(a: i64, b: i64) -> i64 // returns quotient
+    requires b != 0 // nonzero
+{
+    a / b
+}
+
+pub fn comment_between_kw_and_cond(b: i64) -> i64
+    requires // check divisor
+        b != 0 {
+    b
+}
+
+== formats trait and service signatures with contracts ==
+pub trait Div {
+    fn div(a: i64, b: i64) -> i64
+        requires b != 0
+        ensures result >= 0
+    fn checked_div(a: i64, b: i64) -> i64
+        // divisor must be non-zero
+        requires b != 0 // nonzero
+        ensures result >= 0 // nonneg
+}
+
+pub service Calc {
+    fn sqrt(x: i64) -> i64
+        requires x >= 0 // non-negative input
+}
+
+[expect]
+pub trait Div {
+    fn div(a: i64, b: i64) -> i64 requires b != 0 ensures result >= 0
+    fn checked_div(a: i64, b: i64) -> i64
+        // divisor must be non-zero
+        requires b != 0 // nonzero
+        ensures result >= 0 // nonneg
+}
+
+pub service Calc {
+    fn sqrt(x: i64) -> i64 requires x >= 0 // non-negative input
+}
+
+== keeps multi-line contract expressions multi-line ==
+pub fn div(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures { r =>
+        let ok = r >= 0
+        ok
+    } {
+    a / b
+}
+
+[expect]
+pub fn div(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures { r =>
+        let ok = r >= 0
+        ok
+    } {
+    a / b
+}
