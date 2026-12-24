@@ -39,6 +39,7 @@ To add configuration, specify a `"blood"` key in your `dprint.json`:
 | `newLineKind`                        | `"auto"`               | `"auto"`, `"lf"`, or `"crlf"`.                                                     |
 | `bracePosition`                      | `"sameLine"`           | `"sameLine"`, `"nextLine"`, or `"sameLineUnlessHanging"`.                          |
 | `singleLineBlocks`                   | `"maintain"`           | `"maintain"`, `"never"`, or `"prefer"` for single-expression `{ ... }` blocks.     |
+| `contractsPosition`                  | `"maintain"`           | `"maintain"`, `"sameLine"`, or `"nextLine"` for `requires`/`ensures` clauses.      |
 | `nextControlFlowPosition`            | `"sameLine"`           | `"sameLine"` or `"nextLine"` for `else` and `catch`.                               |
 | `operatorPosition`                   | `"nextLine"`           | `"nextLine"` or `"sameLine"` for wrapped binary operators.                         |
 | `binaryExpression.linePerExpression` | `false`                | Place every operand of a wrapped binary expression on its own line.                |

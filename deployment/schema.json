@@ -46,7 +46,8 @@
     "description": "Placement of braces and block formatting.",
     "properties": [
       "bracePosition",
-      "singleLineBlocks"
+      "singleLineBlocks",
+      "contractsPosition"
     ]
   }, {
     "title": "Control Flow",
@@ -167,6 +168,34 @@
           "",
           "pub fn sub(a: i64, b: i64) -> i64 {",
           "    a - b",
+          "}"
+        ]
+      }
+    },
+    "contractsPosition": {
+      "description": "Where to place `requires` and `ensures` contract clauses on function headers.",
+      "type": "string",
+      "default": "maintain",
+      "oneOf": [{
+        "const": "maintain",
+        "description": "Keeps a single inline contract on the same line and puts multi-clause or line-broken contracts on indented lines."
+      }, {
+        "const": "sameLine",
+        "description": "Places contracts on the same line as the signature when they fit within `lineWidth`."
+      }, {
+        "const": "nextLine",
+        "description": "Always places each contract clause on its own indented line below the signature."
+      }],
+      "x-example": {
+        "input": [
+          "pub fn clamp(x: i64) -> i64 requires x >= 0 {",
+          "    x",
+          "}",
+          "",
+          "pub fn div(a: i64, b: i64) -> i64",
+          "    requires b != 0",
+          "    ensures result >= 0 {",
+          "    a / b",
           "}"
         ]
       }

@@ -1,0 +1,57 @@
+~~ contractsPosition: sameLine, bracePosition: sameLineUnlessHanging, lineWidth: 50 ~~
+== keeps brace on same line for short inline contracts and drops it when contracts hang ==
+pub fn short(x: i64) -> i64
+    requires x > 0 {
+    x
+}
+
+pub fn long_fn_name(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures result >= 0 {
+    a / b
+}
+
+pub fn commented(x: i64) -> i64
+    // positive
+    requires x > 0 {
+    x
+}
+
+[expect]
+pub fn short(x: i64) -> i64 requires x > 0 {
+    x
+}
+
+pub fn long_fn_name(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures result >= 0
+{
+    a / b
+}
+
+pub fn commented(x: i64) -> i64
+    // positive
+    requires x > 0
+{
+    x
+}
+
+== keeps brace on same line when inline contract fits at lineWidth boundary ==
+pub fn f1(x: i64) -> i64 requires x > 1234567890 {
+    x
+}
+
+pub fn f2(x: i64) -> i64 requires x > 12345678901 {
+    x
+}
+
+[expect]
+pub fn f1(x: i64) -> i64 requires x > 1234567890 {
+    x
+}
+
+pub fn f2(x: i64) -> i64
+    requires x > 12345678901
+{
+    x
+}
