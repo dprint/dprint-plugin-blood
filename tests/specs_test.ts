@@ -136,6 +136,7 @@ Deno.test("wasm module has zero host imports and valid schema v4 metadata", () =
   assertEq(resolved.newLineKind, "auto", "Default newLineKind");
   assertEq(resolved.bracePosition, "sameLine", "Default bracePosition");
   assertEq(resolved.singleLineBlocks, "maintain", "Default singleLineBlocks");
+  assertEq(resolved.effectsPosition, "maintain", "Default effectsPosition");
   assertEq(resolved.contractsPosition, "maintain", "Default contractsPosition");
   assertEq(resolved.blankLinesBetweenItems, "maintain", "Default blankLinesBetweenItems");
   assertEq(resolved.nextControlFlowPosition, "sameLine", "Default nextControlFlowPosition");
@@ -177,6 +178,7 @@ Deno.test("config diagnostics, global fallbacks, and override config", () => {
     trailingCommas: "bogus",
     bracePosition: "bogus",
     singleLineBlocks: "bogus",
+    effectsPosition: "bogus",
     contractsPosition: "bogus",
     blankLinesBetweenItems: "bogus",
     nextControlFlowPosition: "bogus",
@@ -197,7 +199,7 @@ Deno.test("config diagnostics, global fallbacks, and override config", () => {
   assertEq(resolved.lineWidth, 80, "Global lineWidth fallback");
   assertEq(resolved.useTabs, true, "Global useTabs fallback");
   const diags = plugin.configDiagnostics(2);
-  assertEq(diags.length, 15, `Expected 15 diagnostics, got: ${JSON.stringify(diags)}`);
+  assertEq(diags.length, 16, `Expected 16 diagnostics, got: ${JSON.stringify(diags)}`);
 
   plugin.registerConfig(20, { semicolons: true }, {});
   assertEq(plugin.resolvedConfig(20).semicolons, true, "semicolons: true resolves to true");
