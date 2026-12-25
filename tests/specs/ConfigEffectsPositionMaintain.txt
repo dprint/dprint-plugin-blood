@@ -1,0 +1,59 @@
+~~ effectsPosition: maintain ~~
+== preserves inline and multi-line needs and fails layout ==
+pub fn inline_both() needs { Io } fails { Err } {
+    ()
+}
+
+pub fn multiline_both()
+    needs { Io }
+    fails { Err } {
+    ()
+}
+
+pub fn mixed_break() needs { Io }
+    fails { Err } {
+    ()
+}
+
+pub fn multiline_params(
+    first_value: i64,
+    second_value: i64,
+) -> i64 needs { Io } fails { Err } {
+    first_value + second_value
+}
+
+pub layer Clock.Live: Clock
+    needs { std.sys.Env }
+    fails { InitErr } {
+    pub fn now() -> u64 { 0 }
+}
+
+[expect]
+pub fn inline_both() needs { Io } fails { Err } {
+    ()
+}
+
+pub fn multiline_both()
+    needs { Io }
+    fails { Err } {
+    ()
+}
+
+pub fn mixed_break()
+    needs { Io }
+    fails { Err } {
+    ()
+}
+
+pub fn multiline_params(
+    first_value: i64,
+    second_value: i64,
+) -> i64 needs { Io } fails { Err } {
+    first_value + second_value
+}
+
+pub layer Clock.Live: Clock
+    needs { std.sys.Env }
+    fails { InitErr } {
+    pub fn now() -> u64 { 0 }
+}

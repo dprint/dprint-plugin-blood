@@ -39,6 +39,7 @@ To add configuration, specify a `"blood"` key in your `dprint.json`:
 | `newLineKind`                        | `"auto"`               | `"auto"`, `"lf"`, or `"crlf"`.                                                     |
 | `bracePosition`                      | `"sameLine"`           | `"sameLine"`, `"nextLine"`, or `"sameLineUnlessHanging"`.                          |
 | `singleLineBlocks`                   | `"maintain"`           | `"maintain"`, `"never"`, or `"prefer"` for single-expression `{ ... }` blocks.     |
+| `effectsPosition`                    | `"maintain"`           | `"maintain"`, `"sameLine"`, or `"nextLine"` for `needs` and `fails` clauses.       |
 | `contractsPosition`                  | `"maintain"`           | `"maintain"`, `"sameLine"`, or `"nextLine"` for `requires`/`ensures` clauses.      |
 | `blankLinesBetweenItems`             | `"maintain"`           | `"maintain"` (group compact items) or `"always"` (separate every top-level item).  |
 | `nextControlFlowPosition`            | `"sameLine"`           | `"sameLine"` or `"nextLine"` for `else` and `catch`.                               |

@@ -1,0 +1,43 @@
+~~ effectsPosition: nextLine, bracePosition: sameLineUnlessHanging, contractsPosition: sameLine, semicolons: true ~~
+== drops opening brace below nextLine effects and aligns contracts and semicolons ==
+pub fn read_checked(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } requires path.len > 0 {
+    std.sys.Fs.read_text(path)?
+}
+
+pub fn plain(x: i64) -> i64 {
+    x + 1
+}
+
+pub service Files {
+    pub fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError };
+}
+
+pub layer Clock.Fixed: Clock needs { std.sys.Env } fails { InitErr } {
+    pub fn now() -> u64 { 0 }
+}
+
+[expect]
+pub fn read_checked(path: str) -> str
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+    requires path.len > 0
+{
+    std.sys.Fs.read_text(path)?
+}
+
+pub fn plain(x: i64) -> i64 {
+    x + 1
+}
+
+pub service Files {
+    pub fn read(path: str) -> str
+        needs { std.sys.Fs }
+        fails { std.sys.IoError };
+}
+
+pub layer Clock.Fixed: Clock
+    needs { std.sys.Env }
+    fails { InitErr }
+{
+    pub fn now() -> u64 { 0 }
+}

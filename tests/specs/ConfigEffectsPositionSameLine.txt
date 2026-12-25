@@ -1,0 +1,60 @@
+~~ effectsPosition: sameLine, lineWidth: 70 ~~
+== collapses multi-line needs and fails onto one line when they fit and wraps on overflow ==
+pub fn short(x: i64) -> i64
+    needs { Io }
+    fails { Err } {
+    x
+}
+
+pub fn long_function_name(first_arg: i64, second_arg: i64) -> i64
+    needs { std.sys.Fs, std.sys.Clock }
+    fails { std.sys.IoError } {
+    first_arg + second_arg
+}
+
+pub layer AppLayer: Service
+    needs { std.sys.Env }
+    fails { InitErr } {
+    pub fn run() {}
+}
+
+pub service Files {
+    pub fn read(path: str) -> str
+        needs { Io }
+        fails { Err }
+}
+
+[expect]
+pub fn short(x: i64) -> i64 needs { Io } fails { Err } {
+    x
+}
+
+pub fn long_function_name(first_arg: i64, second_arg: i64) -> i64
+    needs { std.sys.Fs, std.sys.Clock }
+    fails { std.sys.IoError } {
+    first_arg + second_arg
+}
+
+pub layer AppLayer: Service needs { std.sys.Env } fails { InitErr } {
+    pub fn run() {}
+}
+
+pub service Files {
+    pub fn read(path: str) -> str needs { Io } fails { Err }
+}
+
+== keeps comments from collapsing under sameLine ==
+pub fn guarded(x: i64) -> i64
+    // needs io
+    needs { Io }
+    fails { Err } {
+    x
+}
+
+[expect]
+pub fn guarded(x: i64) -> i64
+    // needs io
+    needs { Io }
+    fails { Err } {
+    x
+}
