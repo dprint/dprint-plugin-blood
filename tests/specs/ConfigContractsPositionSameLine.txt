@@ -19,7 +19,8 @@ pub fn compute_checked_quotient(numerator: i64, denominator: i64) -> i64 require
 [expect]
 pub fn compute_checked_quotient(numerator: i64, denominator: i64) -> i64
     requires denominator != 0
-    ensures result >= 0 {
+    ensures result >= 0
+{
     numerator / denominator
 }
 
@@ -60,19 +61,24 @@ pub fn div(a: i64, b: i64) -> i64
     // divisor must be non-zero
     requires b != 0
     // result is non-negative
-    ensures result >= 0 {
+    ensures result >= 0
+{
     a / b
 }
 
 pub fn trail_between(ok: bool) -> i64
     requires ok // must hold
-    ensures true {
+    ensures true
+{
     1
 }
 
 pub fn leading_with_single_line_body(ok: bool) -> i64
     // must be ok
-    requires ok { 1 }
+    requires ok
+{
+    1
+}
 
 pub fn next_fn() -> i64 { 2 }
 
@@ -84,7 +90,8 @@ pub fn sig_and_final_trail(a: i64, b: i64) -> i64 // returns quotient
 
 pub fn comment_between_kw_and_cond(b: i64) -> i64
     requires // check divisor
-        b != 0 {
+        b != 0
+{
     b
 }
 
@@ -133,6 +140,7 @@ pub fn div(a: i64, b: i64) -> i64
     ensures { r =>
         let ok = r >= 0
         ok
-    } {
+    }
+{
     a / b
 }

@@ -104,7 +104,9 @@ pub fn control_flow(opt: Option<i64>, xs: [i64]) -> i64 fails { Err } {
 }
 
 [expect]
-pub fn control_flow(opt: Option<i64>, xs: [i64]) -> i64 fails { Err } {
+pub fn control_flow(opt: Option<i64>, xs: [i64]) -> i64
+    fails { Err }
+{
     let Option.Some(v) = opt else {
         return 0;
     }

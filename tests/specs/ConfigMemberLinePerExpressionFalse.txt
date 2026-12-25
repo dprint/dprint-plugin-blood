@@ -10,7 +10,9 @@ pub fn single_line(items: Vec<i64>, a: A) -> i64 fails { E } {
 pub fn single_line(
     items: Vec<i64>,
     a: A,
-) -> i64 fails { E } {
+) -> i64
+    fails { E }
+{
     let x = items.iter().filter(
         |x| x > 0,
     ).map(|x| x * 2).sum()

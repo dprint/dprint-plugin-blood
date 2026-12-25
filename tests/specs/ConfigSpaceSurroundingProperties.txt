@@ -18,7 +18,10 @@ pub enum Shape {Unit, Pair {a: i64, b: i64}}
 
 pub bundle All = {Io, Clock}
 
-pub fn demo(a: i64) -> i64 from {a} needs {Io} fails {Err} {
+pub fn demo(a: i64) -> i64 from {a}
+    needs {Io}
+    fails {Err}
+{
     let p = Point {x: a, y: 2}
     match p {Point {x, ..} => x}
 }
@@ -62,7 +65,9 @@ pub fn advanced(base: Point, f: |i64| -> i64 fails E) -> i64 fails { E, Err } {
 }
 
 [expect]
-pub fn advanced(base: Point, f: |i64| -> i64 fails E) -> i64 fails {E, Err} {
+pub fn advanced(base: Point, f: |i64| -> i64 fails E) -> i64
+    fails {E, Err}
+{
     let upd = .{x: 1, ..base}
     let named = Point {x: 2, ..base}
     let zero = match named {Point {..} => 0}

@@ -10,7 +10,8 @@ pub fn calc(
     beta: i64,
     gamma: i64,
     delta: i64,
-) -> i64 {
+) -> i64
+{
     alpha + beta - gamma + delta + alpha
         + beta
 }
@@ -33,7 +34,8 @@ pub fn comments(
     a: i64,
     b: i64,
     c: i64,
-) -> i64 {
+) -> i64
+{
     let x = a // comment a
         + b // comment b
         + c // comment c
@@ -58,7 +60,8 @@ pub fn precedence(
     beta: i64,
     gamma: i64,
     delta: i64,
-) -> i64 {
+) -> i64
+{
     let a = alpha * beta + gamma * delta
         + alpha + beta
     let b = alpha + -beta - -gamma

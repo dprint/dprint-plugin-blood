@@ -31,7 +31,8 @@ pub fn short(x: i64) -> i64 needs { Io } fails { Err } {
 
 pub fn long_function_name(first_arg: i64, second_arg: i64) -> i64
     needs { std.sys.Fs, std.sys.Clock }
-    fails { std.sys.IoError } {
+    fails { std.sys.IoError }
+{
     first_arg + second_arg
 }
 
@@ -55,6 +56,7 @@ pub fn guarded(x: i64) -> i64
 pub fn guarded(x: i64) -> i64
     // needs io
     needs { Io }
-    fails { Err } {
+    fails { Err }
+{
     x
 }

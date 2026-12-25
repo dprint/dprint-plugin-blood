@@ -124,7 +124,7 @@
     "bracePosition": {
       "description": "Where to place the opening brace of declarations and control-flow blocks.",
       "type": "string",
-      "default": "sameLine",
+      "default": "sameLineUnlessHanging",
       "oneOf": [{
         "const": "sameLine",
         "description": "Places the opening brace on the same line as the header."
@@ -177,7 +177,7 @@
     "effectsPosition": {
       "description": "Where to place `needs` and `fails` effect clauses on function and layer headers.",
       "type": "string",
-      "default": "maintain",
+      "default": "nextLine",
       "oneOf": [{
         "const": "maintain",
         "description": "Keeps inline `needs` and `fails` clauses on the same line and preserves line-broken clauses on indented lines."
@@ -205,7 +205,7 @@
     "contractsPosition": {
       "description": "Where to place `requires` and `ensures` contract clauses on function headers.",
       "type": "string",
-      "default": "maintain",
+      "default": "nextLine",
       "oneOf": [{
         "const": "maintain",
         "description": "Keeps a single inline contract on the same line and puts multi-clause or line-broken contracts on indented lines."
@@ -422,7 +422,7 @@
     },
     "commentLine.forceSpaceAfterSlashes": {
       "description": "Whether to ensure a space after `//` and `///` comment slashes (leaving empty comments and divider banners unchanged).",
-      "default": false,
+      "default": true,
       "type": "boolean",
       "x-example": {
         "input": [

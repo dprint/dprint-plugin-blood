@@ -44,7 +44,10 @@ pub layer Clock.Fixed(start: u64): Clock, Logger needs { std.sys.Env } fails { I
 }
 
 [expect]
-pub layer Clock.Fixed(start: u64): Clock, Logger needs { std.sys.Env } fails { InitError } {
+pub layer Clock.Fixed(start: u64): Clock, Logger
+    needs { std.sys.Env }
+    fails { InitError }
+{
     let state: State = State.open(start)?
     defer State.close(move state)
     errdefer State.rollback(state)

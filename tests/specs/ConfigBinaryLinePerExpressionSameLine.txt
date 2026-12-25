@@ -11,7 +11,8 @@ pub fn calc(
     beta: i64,
     gamma: i64,
     delta: i64,
-) -> i64 {
+) -> i64
+{
     let short = alpha + beta
     alpha +
         beta -
@@ -37,7 +38,8 @@ pub fn logic(
     b: i64,
     c_very_long_name: i64,
     d_very_long_name: i64,
-) -> bool {
+) -> bool
+{
     verify(
         a < b,
         c_very_long_name

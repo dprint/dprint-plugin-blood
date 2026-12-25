@@ -19,7 +19,9 @@ pub   fn   compute(  a:i64,   mut  b:Vec< Option< u64 > >  )->i64   fails  {  Er
 [expect]
 namespace demo.app
 
-pub fn compute(a: i64, mut b: Vec<Option<u64>>) -> i64 fails { Err } {
+pub fn compute(a: i64, mut b: Vec<Option<u64>>) -> i64
+    fails { Err }
+{
     let x: i64 = a + 1 * 2
     let s = "sum=${x + a} ok"
 

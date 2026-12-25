@@ -134,10 +134,10 @@ Deno.test("wasm module has zero host imports and valid schema v4 metadata", () =
   assertEq(resolved.indentWidth, 4, "Default indentWidth");
   assertEq(resolved.useTabs, false, "Default useTabs");
   assertEq(resolved.newLineKind, "auto", "Default newLineKind");
-  assertEq(resolved.bracePosition, "sameLine", "Default bracePosition");
+  assertEq(resolved.bracePosition, "sameLineUnlessHanging", "Default bracePosition");
   assertEq(resolved.singleLineBlocks, "maintain", "Default singleLineBlocks");
-  assertEq(resolved.effectsPosition, "maintain", "Default effectsPosition");
-  assertEq(resolved.contractsPosition, "maintain", "Default contractsPosition");
+  assertEq(resolved.effectsPosition, "nextLine", "Default effectsPosition");
+  assertEq(resolved.contractsPosition, "nextLine", "Default contractsPosition");
   assertEq(resolved.blankLinesBetweenItems, "maintain", "Default blankLinesBetweenItems");
   assertEq(resolved.nextControlFlowPosition, "sameLine", "Default nextControlFlowPosition");
   assertEq(resolved.operatorPosition, "nextLine", "Default operatorPosition");
@@ -157,7 +157,7 @@ Deno.test("wasm module has zero host imports and valid schema v4 metadata", () =
   assertEq(resolved.semicolons, false, "Default semicolons");
   assertEq(
     resolved["commentLine.forceSpaceAfterSlashes"],
-    false,
+    true,
     "Default commentLine.forceSpaceAfterSlashes",
   );
   assertEq(resolved.ignoreNodeCommentText, "dprint-ignore", "Default ignoreNodeCommentText");

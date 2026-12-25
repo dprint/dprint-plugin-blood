@@ -10,13 +10,15 @@ pub fn div(a: i64, b: i64) -> i64 requires b != 0 ensures result >= 0 {
 
 [expect]
 pub fn clamp(x: i64) -> i64
-    requires x >= 0 {
+    requires x >= 0
+{
     x
 }
 
 pub fn div(a: i64, b: i64) -> i64
     requires b != 0
-    ensures result >= 0 {
+    ensures result >= 0
+{
     a / b
 }
 
@@ -49,7 +51,8 @@ pub fn div(a: i64, b: i64) -> i64 // returns quotient
     // divisor must be non-zero
     requires b != 0 // nonzero
     // result is non-negative
-    ensures result >= 0 {
+    ensures result >= 0
+{
     a / b
 }
 
@@ -111,6 +114,7 @@ pub fn div(a: i64, b: i64) -> i64
     ensures { r =>
         let ok = r >= 0
         ok
-    } {
+    }
+{
     a / b
 }

@@ -11,7 +11,8 @@ pub fn calc(
     beta: i64,
     gamma: i64,
     delta: i64,
-) -> i64 {
+) -> i64
+{
     let short = alpha + beta
     alpha
         + beta
@@ -40,7 +41,8 @@ pub fn short_ctx(
     j: i64,
     id: i64,
     expr: i64,
-) -> i64 {
+) -> i64
+{
     arr[i + j] = some_very_long_value_expression_here
     for x in i + j..very_long_upper_bound_identifier {
         arr[0] = x
@@ -66,7 +68,8 @@ pub fn logic(
     delta: bool,
     epsilon: bool,
     zeta: bool,
-) -> bool {
+) -> bool
+{
     let a = alpha && beta
         || gamma && delta
         || epsilon && zeta
@@ -93,7 +96,8 @@ pub fn inner_multiline(
     b: i64,
     c: i64,
     d: i64,
-) -> i64 {
+) -> i64
+{
     a
         + b
         + foo(
@@ -115,7 +119,8 @@ pub fn mixed(
     c: i64,
     d: i64,
     e: i64,
-) -> i64 {
+) -> i64
+{
     a * b
         + c * d
         + e * a
@@ -138,7 +143,8 @@ pub fn interp(
     beta: i64,
     gamma: i64,
     delta: i64,
-) -> str {
+) -> str
+{
     let s1 = "sum=${alpha + beta + gamma + delta + alpha + beta}"
     let s2 = """
         sum=${alpha + beta + gamma + delta + alpha + beta}

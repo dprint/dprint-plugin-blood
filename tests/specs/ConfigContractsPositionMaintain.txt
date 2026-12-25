@@ -19,13 +19,15 @@ pub fn inline_ok(x: i64) -> i64 requires x >= 0 {
 }
 
 pub fn nextline_ok(x: i64) -> i64
-    requires x >= 0 {
+    requires x >= 0
+{
     x
 }
 
 pub fn two_clauses(a: i64, b: i64) -> i64
     requires b != 0
-    ensures result >= 0 {
+    ensures result >= 0
+{
     a / b
 }
 
@@ -57,6 +59,7 @@ pub fn div(a: i64, b: i64) -> i64
 
 pub fn ready_check() -> i64
     // must be ready
-    requires ready() {
+    requires ready()
+{
     1
 }
