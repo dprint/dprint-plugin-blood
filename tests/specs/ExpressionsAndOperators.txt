@@ -110,7 +110,9 @@ pub fn calls_and_slices(mut xs: Vec<i64>) -> i64 fails { Err } {
 }
 
 [expect]
-pub fn calls_and_slices(mut xs: Vec<i64>) -> i64 fails { Err } {
+pub fn calls_and_slices(mut xs: Vec<i64>) -> i64
+    fails { Err }
+{
     let a = f(mut xs, move xs, label: 1)
     let b = g<u64>(1)
     let c = h<u64, str>(2)
@@ -170,7 +172,9 @@ pub fn errors_and_provide(opt: Option<i64>) -> i64 fails { MyErr } {
 }
 
 [expect]
-pub fn errors_and_provide(opt: Option<i64>) -> i64 fails { MyErr } {
+pub fn errors_and_provide(opt: Option<i64>) -> i64
+    fails { MyErr }
+{
     assert .Some(1) is .Some(1)
     let r = try risky()
     let v = load() catch { NotFound => 0, _ => ? }

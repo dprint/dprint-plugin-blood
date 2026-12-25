@@ -18,7 +18,8 @@ pub fn transform<T: ?Discard + Eq, U>(
     mut out: Vec<U>,
     move src: Vec<T>,
     _: u64 = 0,
-) -> u64 {
+) -> u64
+{
     0
 }
 
@@ -36,11 +37,16 @@ pub fn borrow_view(a: str, b: str) -> view str from a, b {
 }
 
 [expect]
-pub fn apply<T, U>(xs: [T], f: T -> U fails E) -> Vec<U> from { xs } fails E {
+pub fn apply<T, U>(xs: [T], f: T -> U fails E) -> Vec<U> from { xs }
+    fails E
+{
     []
 }
 
-priv fn run() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+priv fn run()
+    needs { std.sys.Stdio, std.sys.Env }
+    fails { std.sys.IoError }
+{
     ()
 }
 
@@ -61,11 +67,16 @@ pub fn positive(x: i64) -> i64 requires x > 0 { x }
 [expect]
 pub fn clamp(x: i64, lo: i64, hi: i64) -> i64
     requires lo <= hi
-    ensures { r => r >= lo && r <= hi } {
+    ensures { r => r >= lo && r <= hi }
+{
     if x < lo { lo } else if x > hi { hi } else { x }
 }
 
-pub fn positive(x: i64) -> i64 requires x > 0 { x }
+pub fn positive(x: i64) -> i64
+    requires x > 0
+{
+    x
+}
 
 == intrinsic declaration and companion methods ==
 @inline
@@ -94,6 +105,7 @@ pub fn very_long_function_name(
     second_parameter: u64,
     third_parameter: u64,
     fourth_parameter: u64,
-) -> u64 {
+) -> u64
+{
     first_parameter + second_parameter + third_parameter + fourth_parameter
 }

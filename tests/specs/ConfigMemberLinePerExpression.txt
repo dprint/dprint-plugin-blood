@@ -24,7 +24,9 @@ pub fn wrap(x: i64, msg: str) fails { Err } {
 }
 
 [expect]
-pub fn wrap(x: i64, msg: str) fails { Err } {
+pub fn wrap(x: i64, msg: str)
+    fails { Err }
+{
     let a = Option.Some(x)
         .map(|v| v + 1)
         .map(|v| v * 2)
@@ -71,7 +73,9 @@ pub fn fallible(a: A) -> i64 fails { E } {
 }
 
 [expect]
-pub fn fallible(a: A) -> i64 fails { E } {
+pub fn fallible(a: A) -> i64
+    fails { E }
+{
     let x = a
         .step_one()?
         .step_two()?
@@ -99,7 +103,8 @@ pub fn mixed_fields(
     a: A,
     config: C,
     very_long_root: R,
-) {
+)
+{
     let x = a
         .first_step(1)
         .field_name
@@ -134,7 +139,8 @@ pub fn indexed(
     raw: str,
     i: u64,
     j: u64,
-) {
+)
+{
     let x = a
         .items()[0]
         .process()
@@ -227,6 +233,7 @@ pub fn interpolated(xs: Vec<i64>, items: Foo) -> str {
 pub fn interpolated(
     xs: Vec<i64>,
     items: Foo,
-) -> str {
+) -> str
+{
     "res=${xs.iter().filter(|x| x > 0).map(|x| x * 2).sum()} ${items.r#Some(1)}"
 }

@@ -44,7 +44,8 @@ pub fn types_showcase(
     borrowed: view str,
     trait_obj: dyn Show,
     fn_ptr: fn(u64, mut [u8]) -> bool,
-) -> () {
+) -> ()
+{
     ()
 }
 
@@ -68,6 +69,7 @@ pub fn closure_types(
     d: (i64) => i64,
     e: |i64, u64| -> bool,
     f: || -> u64,
-) {
+)
+{
     ()
 }

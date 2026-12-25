@@ -10,7 +10,8 @@ pub fn long_expr(
     alpha: u64,
     beta: u64,
     gamma: u64,
-) -> u64 {
+) -> u64
+{
     let total = alpha + beta + gamma + alpha
         + beta + gamma
     compute_something(alpha, beta, gamma, total)

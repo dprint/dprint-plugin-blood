@@ -24,7 +24,9 @@ pub fn concurrent(d: Duration) -> i64 fails { Timeout } {
 }
 
 [expect]
-pub fn concurrent(d: Duration) -> i64 fails { Timeout } {
+pub fn concurrent(d: Duration) -> i64
+    fails { Timeout }
+{
     scope {
         let h = fork { compute() }
         let _ = h

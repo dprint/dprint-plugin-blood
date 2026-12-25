@@ -29,24 +29,28 @@ pub layer Clock.Fixed(start: u64): Clock, Logger needs { std.sys.Env } fails { I
 [expect]
 pub fn read_file(path: str) -> str
     needs { std.sys.Fs }
-    fails { std.sys.IoError } {
+    fails { std.sys.IoError }
+{
     std.sys.Fs.read_text(path)?
 }
 
 pub fn apply<T, U>(xs: [T], f: T -> U fails E) -> Vec<U> from { xs }
-    fails E {
+    fails E
+{
     []
 }
 
 pub fn only_needs(x: i64)
-    needs { std.sys.Clock } {
+    needs { std.sys.Clock }
+{
     let _ = x
 }
 
 pub fn div(a: i64, b: i64) -> i64
     needs { Log }
     fails { DivErr }
-    requires b != 0 {
+    requires b != 0
+{
     a / b
 }
 
@@ -58,7 +62,8 @@ pub service Files {
 
 pub layer Clock.Fixed(start: u64): Clock, Logger
     needs { std.sys.Env }
-    fails { InitError } {
+    fails { InitError }
+{
     pub fn now_ns() -> u64 {
         start
     }
@@ -116,7 +121,8 @@ pub fn with_contracts(x: i64) -> i64
     needs { Stdio } // after needs
     fails { IoError } // after fails
     // before requires
-    requires x > 0 {
+    requires x > 0
+{
     x
 }
 
@@ -131,12 +137,14 @@ pub fn wrap_err<T>(f: () -> T fails E) -> T fails { E, ExtraErr } {
 
 [expect]
 pub fn borrow_needs(needs: str) -> view str from needs
-    needs { Log } {
+    needs { Log }
+{
     needs
 }
 
 pub fn wrap_err<T>(f: () -> T fails E) -> T
-    fails { E, ExtraErr } {
+    fails { E, ExtraErr }
+{
     f()?
 }
 
@@ -148,6 +156,7 @@ pub fn sort_with<T, O: SortOrder<T>>(mut xs: [T], ord: O, cmp: |T, T| -> Orderin
 [expect]
 pub fn sort_with<T, O: SortOrder<T>>(mut xs: [T], ord: O, cmp: |T, T| -> Ordering fails E)
     needs { Log }
-    fails E {
+    fails E
+{
     if xs.len > 1 { () }
 }

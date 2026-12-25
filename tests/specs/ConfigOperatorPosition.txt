@@ -10,7 +10,8 @@ pub fn calc(
     beta: i64,
     gamma: i64,
     delta: i64,
-) -> i64 {
+) -> i64
+{
     alpha + beta - gamma + delta +
         alpha + beta
 }
@@ -28,7 +29,8 @@ pub fn logic(
     a: bool,
     b: bool,
     c: bool,
-) -> bool {
+) -> bool
+{
     a &&
         // check b
         b &&
@@ -58,7 +60,8 @@ pub fn cmp(
     b: i64,
     c_very_long_ident: i64,
     d_very_long_ident: i64,
-) -> bool {
+) -> bool
+{
     verify(
         a < b,
         c_very_long_ident
@@ -102,9 +105,13 @@ pub fn cond(
     alpha_one: i64,
     beta_two: i64,
     gamma_three: i64,
-) -> i64 {
+) -> i64
+{
     if alpha_one < beta_two
-        > gamma_three { 1 } else { 0 }
+        > gamma_three
+    {
+        1
+    } else { 0 }
 }
 
 == contextual defer, errdefer, and fail keep ambiguous operators on nextLine ==
@@ -136,7 +143,8 @@ pub fn contextual(
     fail: i64,
     y: i64,
     very_long_y_identifier_value_name: i64,
-) -> i64 {
+) -> i64
+{
     defer
         - very_long_y_identifier_value_name
     defer
@@ -185,7 +193,8 @@ pub fn comments(
     a: i64,
     b: i64,
     c: i64,
-) -> i64 {
+) -> i64
+{
     let x = a + // comment a
         b + // comment b
         c // comment c
@@ -221,7 +230,8 @@ pub fn precedence(
     beta: i64,
     gamma: i64,
     delta: i64,
-) -> i64 {
+) -> i64
+{
     let a = (alpha + beta) *
         (gamma + delta) +
         alpha * beta
