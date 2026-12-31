@@ -71,23 +71,49 @@ priv fn fmt_pat_inner(mut ctx: FmtCtx, id: blood.SurfacePatId) -> dprint.blood.d
         },
         blood.SurfacePatKind.QuoteVariant { owner, variant, fields, rest } => {
             let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
-            parts.push(fmt_splice_value(mut ctx, owner, sp.lo))
+            let owner_dollar = match ctx.find_punct_in(sp.lo, sp.hi, blood.Punct.Dollar) {
+                Option.Some(ds) => ds.lo,
+                Option.None => sp.lo,
+            }
+            parts.push(fmt_splice_value(mut ctx, owner, owner_dollar))
+            let head_end = splice_end_after(
+                ctx,
+                owner_dollar,
+                ctx.tree.exprs[owner.index()].span.hi,
+                sp.hi,
+            )
             if variant is Option.Some(v) {
                 parts.push(ctx.arena.text("."))
+                let vsp = ctx.tree.exprs[v.index()].span
                 if ctx.tree.notes.quote_lit_variants.contains(v.index().to_u32()) {
                     // `$t.V` where parser synthesized a quoted literal `"V"` with span pointing at `V`
-                    let vsp = ctx.tree.exprs[v.index()].span
                     parts.push(ctx.arena.text_owned(ctx.slice(vsp.lo, vsp.hi)))
+                    head_end = vsp.hi
                 } else {
-                    let vsp = ctx.tree.exprs[v.index()].span
-                    let dollar_lo = if vsp.lo > 0u32 { vsp.lo - 1u32 } else { 0u32 }
+                    let dollar_lo = match ctx.find_punct_in(head_end, vsp.lo, blood.Punct.Dollar) {
+                        Option.Some(ds) => ds.lo,
+                        Option.None => if vsp.lo > 0u32 { vsp.lo - 1u32 } else { 0u32 },
+                    }
                     parts.push(fmt_splice_value(mut ctx, v, dollar_lo))
+                    head_end = splice_end_after(ctx, dollar_lo, vsp.hi, sp.hi)
                 }
             }
-            if fields.len() > 0u64 || rest
-                || ctx.find_punct_in(sp.lo, sp.hi, blood.Punct.LBrace) is Option.Some {
-                parts.push(ctx.arena.text(" "))
-                parts.push(fmt_pat_braced_fields(mut ctx, fields, rest, sp))
+            match ctx.tree.notes.quote_pos_variants.lookup(id.index().to_u32()) {
+                Option.Some(pos_sp) => {
+                    parts.push(fmt_pat_positional_fields(mut ctx, fields, pos_sp))
+                },
+                Option.None => {
+                    let brace_hi = match ctx.rfind_punct_in(head_end, sp.hi, blood.Punct.RBrace) {
+                        Option.Some(rb) => rb.hi,
+                        Option.None => sp.hi,
+                    }
+                    let brace_span = blood.TextSpan { lo: head_end, hi: brace_hi }
+                    if fields.len() > 0u64 || rest
+                        || ctx.find_punct_in(head_end, brace_hi, blood.Punct.LBrace) is Option.Some {
+                        parts.push(ctx.arena.text(" "))
+                        parts.push(fmt_pat_braced_fields(mut ctx, fields, rest, brace_span))
+                    }
+                },
             }
             ctx.arena.concat(parts)
         },
@@ -351,6 +377,19 @@ priv fn fmt_pat_or(mut ctx: FmtCtx, alts: Vec<blood.SurfacePatId>) -> dprint.blo
         prev_hi = psp.hi
     }
     ctx.arena.group(ctx.arena.concat(parts))
+}
+
+priv fn splice_end_after(ctx: FmtCtx, dollar_lo: u32, expr_hi: u32, limit_hi: u32) -> u32 {
+    let is_paren = (dollar_lo.to_u64() + 1u64) < ctx.src.len
+        && ctx.src.byte(dollar_lo.to_u64() + 1u64) == '('
+    if is_paren {
+        match ctx.find_punct_in(expr_hi, limit_hi, blood.Punct.RParen) {
+            Option.Some(rp) => rp.hi,
+            Option.None => expr_hi,
+        }
+    } else {
+        expr_hi
+    }
 }
 
 priv fn pat_shorthand_follows_ok(after: blood.Tok, prefer_fields: bool) -> bool {

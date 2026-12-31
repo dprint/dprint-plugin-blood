@@ -84,8 +84,7 @@ pub fn run(xs: [i64]) -> i64
         }
     } else
     {
-        try
-        {
+        try {
             1
         } catch
         {
@@ -235,8 +234,7 @@ pub fn control_and_conc(opt: Option<i64>, cond: bool) -> i64
             {
                 f(),
             }
-            let d = try
-            {
+            let d = try {
                 fallible()?
             }
             let e = try fallible()
@@ -445,4 +443,76 @@ pub fn interp(c: bool) -> str {
 pub fn interp(c: bool) -> str
 {
     "${if c { 1 } else { 2 }} ${try { fallible()? }} ${fallible() catch { _ => 0 }}"
+}
+
+== provide in control headers and empty braced patterns keep required same-line braces ==
+pub fn header_braces(x: Empty) -> i64
+    requires x is Empty {} {
+    if provide { MemStore } { check() } {
+        1
+    } else if x is Empty {} {
+        2
+    } else {
+        while x is Empty {} {
+            break
+        }
+        match x is Empty {} {
+            true => 3,
+            false => 4,
+        }
+    }
+}
+
+pub fn header_provide_contract() -> i64
+    requires provide { MemStore } { check() }
+{
+    let q = quote {
+        match provide { MemStore } { get() } {
+            _ => 1,
+        }
+    }
+    let _ = q
+    0
+}
+
+prop "empty_pat_guard"(x: Empty) where x is Empty {} {
+    assert true
+}
+
+[expect]
+pub fn header_braces(x: Empty) -> i64
+    requires x is Empty {} {
+    if provide { MemStore } { check() }
+    {
+        1
+    } else if x is Empty {} {
+        2
+    } else
+    {
+        while x is Empty {} {
+            break
+        }
+        match x is Empty {} {
+            true => 3,
+            false => 4,
+        }
+    }
+}
+
+pub fn header_provide_contract() -> i64
+    requires provide { MemStore } { check() }
+{
+    let q = quote
+    {
+        match provide { MemStore } { get() }
+        {
+            _ => 1,
+        }
+    }
+    let _ = q
+    0
+}
+
+prop "empty_pat_guard"(x: Empty) where x is Empty {} {
+    assert true
 }

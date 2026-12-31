@@ -12,6 +12,7 @@ const SYNTAX_FILES = [
   "parse_foreign.blood",
   "surface.blood",
   "parse/attr.blood",
+  "parse/brackets.blood",
   "parse/closure.blood",
   "parse/construct.blood",
   "parse/control.blood",
@@ -56,6 +57,8 @@ async function extractIrTypes(): Promise<string> {
   const idSrc = await Deno.readTextFile(`${SUBMODULE_ROOT}/compiler/ir/id.blood`);
   const tySrc = await Deno.readTextFile(`${SUBMODULE_ROOT}/compiler/ir/ty.blood`);
   const defSrc = await Deno.readTextFile(`${SUBMODULE_ROOT}/compiler/def.blood`);
+  const sigSrc = await Deno.readTextFile(`${SUBMODULE_ROOT}/compiler/ir/sig.blood`);
+  const patRoleSrc = await Deno.readTextFile(`${SUBMODULE_ROOT}/compiler/ir/pat_role.blood`);
 
   // verify upstream definitions still match the minimal subset we expose
   if (!idSrc.includes("pub trait Ordinal")) {
@@ -70,8 +73,23 @@ async function extractIrTypes(): Promise<string> {
   if (!defSrc.includes("pub enum DeclOwnership { Affine, Copy, Linear }")) {
     throw new Error("Upstream compiler/def.blood changed `DeclOwnership`");
   }
+  if (
+    !sigSrc.includes(
+      "pub fn builtin_copy_member(member: str) -> bool { member == \"copy\" || member == \"clone\" }",
+    )
+    || !sigSrc.includes(
+      "pub fn builtin_self_member(member: str) -> bool { builtin_copy_member(member) || member == \"to_owned\" }",
+    )
+  ) {
+    throw new Error("Upstream compiler/ir/sig.blood changed `builtin_self_member`");
+  }
+  if (!patRoleSrc.includes("pub fn primitive_type(name: str) -> Option<std.meta.TyNode>")) {
+    throw new Error("Upstream compiler/ir/pat_role.blood changed `primitive_type`");
+  }
 
-  return `${generatedBanner("vendor/blood/compiler/ir/{id,ty,codes,diag}.blood & def.blood")}namespace blood;
+  return `${
+    generatedBanner("vendor/blood/compiler/ir/{id,ty,codes,diag,sig,pat_role}.blood & def.blood")
+  }namespace blood;
 
 pub trait Ordinal {
     fn of(value: u64) -> Self from {}
@@ -116,6 +134,22 @@ pub struct Diag {
 
 pub struct Rejected {
     pub diags: Vec<Diag>
+}
+
+pub fn builtin_copy_member(member: str) -> bool { member == "copy" || member == "clone" }
+
+pub fn builtin_self_member(member: str) -> bool { builtin_copy_member(member) || member == "to_owned" }
+
+pub fn primitive_type(name: str) -> Option<std.meta.TyNode> {
+    if type_scalar(name) is .Some(kind) {
+        .Some(std.meta.TyNode.Scalar { kind })
+    } else {
+        match name {
+            "str" => .Some(std.meta.TyNode.Str)
+            "bool" => .Some(std.meta.TyNode.Bool)
+            _ => .None
+        }
+    }
 }
 `;
 }
@@ -176,14 +210,6 @@ pub struct Trivia {
     pub span: TextSpan
 }
 
-/// Written visibility modifier on an item, field, variant, or member.
-@derive(Eq, Copy)
-pub enum VisWritten {
-    Default
-    Pub
-    Priv
-}
-
 /// Original surface spelling of a closure expression.
 @derive(Copy)
 pub enum ClosureStyle {
@@ -199,7 +225,6 @@ pub enum ClosureTypeStyle {
     Pipe
     BareArrow
     ParenArrow
-    ParenFatArrow
 }
 
 /// How a trailing closure was attached to a call or dot-call.
@@ -246,7 +271,6 @@ pub struct FormatNotes {
     pub labeled_arg_packs: Set<u32>
     pub range_exprs: Map<u32, RangeExprNote>
     pub inclusive_bounds: Map<u32, SurfaceExprId>
-    pub inclusive_slice_his: Map<u32, SurfaceExprId>
     pub compound_assigns: Map<u32, CompoundAssignNote>
     pub hoisted_indices: Map<u32, SurfaceExprId>
     pub postfix_catches: Map<u32, PostfixCatchNote>
@@ -259,6 +283,7 @@ pub struct FormatNotes {
     pub turbofish_calls: Set<u32>
     pub numbered_holes: Map<u32, u32>
     pub quote_lit_variants: Set<u32>
+    pub quote_pos_variants: Map<u32, TextSpan>
     pub positional_variants: Set<u32>
     pub legacy_bundles: Set<u32>
     pub extern_raw_attrs: Map<u32, Vec<SurfaceAttr>>
@@ -273,7 +298,6 @@ pub fn new_format_notes() -> FormatNotes {
         labeled_arg_packs: Set.new<u32>(),
         range_exprs: Map.new<u32, RangeExprNote>(),
         inclusive_bounds: Map.new<u32, SurfaceExprId>(),
-        inclusive_slice_his: Map.new<u32, SurfaceExprId>(),
         compound_assigns: Map.new<u32, CompoundAssignNote>(),
         hoisted_indices: Map.new<u32, SurfaceExprId>(),
         postfix_catches: Map.new<u32, PostfixCatchNote>(),
@@ -286,6 +310,7 @@ pub fn new_format_notes() -> FormatNotes {
         turbofish_calls: Set.new<u32>(),
         numbered_holes: Map.new<u32, u32>(),
         quote_lit_variants: Set.new<u32>(),
+        quote_pos_variants: Map.new<u32, TextSpan>(),
         positional_variants: Set.new<u32>(),
         legacy_bundles: Set.new<u32>(),
         extern_raw_attrs: Map.new<u32, Vec<SurfaceAttr>>(),
@@ -331,37 +356,9 @@ function patchSurface(src: string): string {
   out = replaceExact(
     out,
     "surface.blood",
-    "add vis and from_braced to SurfaceItem",
+    "add from_braced to SurfaceItem",
     "    pub local_companion: bool = false\n}",
-    "    pub local_companion: bool = false\n    pub vis: VisWritten = VisWritten.Default\n    pub from_braced: bool = false\n}",
-  );
-  out = replaceExact(
-    out,
-    "surface.blood",
-    "add vis to SurfaceField",
-    "pub struct SurfaceField { pub name: str, pub ty: SurfaceTyId, pub span: TextSpan, pub default: Option<SurfaceExprId> = Option<SurfaceExprId>.None, pub attrs: Vec<SurfaceAttr> = [], pub private: bool = false }",
-    "pub struct SurfaceField { pub name: str, pub ty: SurfaceTyId, pub span: TextSpan, pub default: Option<SurfaceExprId> = Option<SurfaceExprId>.None, pub attrs: Vec<SurfaceAttr> = [], pub private: bool = false, pub vis: VisWritten = VisWritten.Default }",
-  );
-  out = replaceExact(
-    out,
-    "surface.blood",
-    "add vis to SurfaceVariant",
-    "pub struct SurfaceVariant { pub name: str, pub fields: Vec<SurfaceField>, pub span: TextSpan, pub attrs: Vec<SurfaceAttr> = [], pub private: bool = false }",
-    "pub struct SurfaceVariant { pub name: str, pub fields: Vec<SurfaceField>, pub span: TextSpan, pub attrs: Vec<SurfaceAttr> = [], pub private: bool = false, pub vis: VisWritten = VisWritten.Default }",
-  );
-  out = replaceExact(
-    out,
-    "surface.blood",
-    "add shorthand to SurfaceExprField",
-    "pub struct SurfaceExprField { pub name: str, pub value: SurfaceExprId }",
-    "pub struct SurfaceExprField { pub name: str, pub value: SurfaceExprId, pub shorthand: bool = false }",
-  );
-  out = replaceExact(
-    out,
-    "surface.blood",
-    "add shorthand to SurfacePatField",
-    "pub struct SurfacePatField { pub name: str, pub pat: SurfacePatId }",
-    "pub struct SurfacePatField { pub name: str, pub pat: SurfacePatId, pub shorthand: bool = false }",
+    "    pub local_companion: bool = false\n    pub from_braced: bool = false\n}",
   );
   out = replaceExact(
     out,
@@ -383,7 +380,7 @@ function patchLex(src: string): string {
     `    (i, newline)
 }
 
-/// Whether a \`//\` line comment starts at \`i\`:`,
+/// Whether only lexer trivia`,
     `    (i, newline)
 }
 
@@ -416,7 +413,7 @@ priv fn lex_skip_trivia(bytes: [u8], prev: u64, mut comments: Vec<Trivia>) -> (u
     (i, newline)
 }
 
-/// Whether a \`//\` line comment starts at \`i\`:`,
+/// Whether only lexer trivia`,
   );
 
   out = replaceExact(
@@ -456,7 +453,7 @@ pub fn lex_for_format(
         shebang = Option.Some(TextSpan { lo: bom_end.to_u32(), hi: sb_end.to_u32() })
         prev = sb_end
     }
-    let after_minus: bool = false
+    let num_ctx: NumberContext = .Plain
     let first_tok: bool = true
     let has_pending: bool = false
     let pending_start: u64 = docs.len()
@@ -467,8 +464,7 @@ pub fn lex_for_format(
             out.push(LexToken { text: "", kind: Tok.End, newline, span: TextSpan { lo: n.to_u32(), hi: n.to_u32() } })
             break
         }
-        let sign = if after_minus { SignContext.AfterMinus } else { SignContext.Unsigned }
-        let (kind, hi): (Tok, u64) = lex_one(src, bytes, lo, sign)?
+        let (kind, hi): (Tok, u64) = lex_one(src, bytes, lo, num_ctx)?
         let sp = TextSpan { lo: lo.to_u32(), hi: hi.to_u32() }
         let text: str = match kind {
             Tok.Word | Tok.Number | Tok.Quoted | Tok.Bytes | Tok.CStr | Tok.Char | Tok.Pin => src[lo..hi].clone(),
@@ -476,7 +472,7 @@ pub fn lex_for_format(
                 comments.push(Trivia { kind: TriviaKind.DocComment, span: sp })
                 lex_doc_push(src, lo, hi, sp, newline, first_tok, true, mut docs)?
                 has_pending = true
-                after_minus = false
+                num_ctx = .Plain
                 first_tok = false
                 prev = hi
                 continue
@@ -488,7 +484,11 @@ pub fn lex_for_format(
             has_pending = false
         }
         out.push(LexToken { text, kind, newline, span: sp })
-        after_minus = kind is Tok.Punct { p: Punct.Minus }
+        num_ctx = match kind {
+            .Punct { p: .Minus } => .AfterMinus
+            .Punct { p: .Dot } => .AfterDot
+            _ => .Plain
+        }
         first_tok = false
         prev = hi
     }
@@ -504,8 +504,8 @@ function patchParse(src: string): string {
     out,
     "parse.blood",
     "update parse_scratch_recycle destructuring for Surface.notes",
-    "    let Surface { ns: _, docs, items, members, scopes, exprs, types, pats } = move s",
-    "    let Surface { ns: _, docs, items, members, scopes, exprs, types, pats, notes: _ } = move s",
+    "    let Surface { ns: _, ns_span: _, docs, items, members, scopes, exprs, types, pats } = move s",
+    "    let Surface { ns: _, ns_span: _, docs, items, members, scopes, exprs, types, pats, notes: _ } = move s",
   );
   out = replaceExact(
     out,
@@ -514,75 +514,32 @@ function patchParse(src: string): string {
     "    tree.scopes.clear()",
     "    tree.scopes.clear()\n    tree.notes = new_format_notes()",
   );
-  out = replaceExact(
-    out,
-    "parse.blood",
-    "capture vis on top-level items in parse_scoped_body_with",
-    `                let private_item = parse_vis(mut c)? is Vis.Private
-                let ownership = parse_decl_ownership(mut c)?
-                parse_item(mut c, mut tree)?;
-                let i = tree.items.len() - 1
-                tree.items[i].private_item = private_item; tree.items[i].attrs = attrs; tree.items[i].span.lo = lo;
-                tree.items[i].ns = current.clone(); tree.items[i].head = head; tree.items[i].ownership = ownership;`,
-    `                let vis = parse_vis_written(mut c)?
-                let private_item = vis is VisWritten.Priv
-                let ownership = parse_decl_ownership(mut c)?
-                parse_item(mut c, mut tree)?;
-                let i = tree.items.len() - 1
-                tree.items[i].private_item = private_item; tree.items[i].vis = vis; tree.items[i].attrs = attrs; tree.items[i].span.lo = lo;
-                tree.items[i].ns = current.clone(); tree.items[i].head = head; tree.items[i].ownership = ownership;`,
-  );
-  out = replaceExact(
-    out,
-    "parse.blood",
-    "add parse_vis_written preserving pub vs bare vs priv",
-    `priv fn parse_vis(mut c: ParseCursor) -> Vis fails { Rejected } {
-    if pub_marks_vis(c) {
-        skip_token(mut c)
-        if at_kw(c, Keyword.Priv) { fail parse_gap(peek_lo(c), "\`pub\` and \`priv\` are two visibility markers; write at most one") }
-        Vis.Public
-    } else if eat_kw(mut c, Keyword.Priv) {
-        if pub_marks_vis(c) { fail parse_gap(peek_lo(c), "\`priv\` and \`pub\` are two visibility markers; write at most one") }
-        Vis.Private
-    } else { Vis.Public }
-}`,
-    `priv fn parse_vis_written(mut c: ParseCursor) -> VisWritten fails { Rejected } {
-    if pub_marks_vis(c) {
-        skip_token(mut c)
-        if at_kw(c, Keyword.Priv) { fail parse_gap(peek_lo(c), "\`pub\` and \`priv\` are two visibility markers; write at most one") }
-        VisWritten.Pub
-    } else if eat_kw(mut c, Keyword.Priv) {
-        if pub_marks_vis(c) { fail parse_gap(peek_lo(c), "\`priv\` and \`pub\` are two visibility markers; write at most one") }
-        VisWritten.Priv
-    } else { VisWritten.Default }
-}
-
-priv fn parse_vis(mut c: ParseCursor) -> Vis fails { Rejected } {
-    match parse_vis_written(mut c)? {
-        VisWritten.Priv => Vis.Private,
-        _ => Vis.Public,
-    }
-}`,
-  );
   // append parse_for_format entry point at the end of parse.blood
   out = out.trimEnd() + `\n
 /// Parse a Blood module or standalone data/manifest expression (\`package.blood\`,
 /// \`workspace.blood\`) while preserving full trivia, token spans, and surface notes.
 pub fn parse_for_format(src: str) -> ParsedFile fails { Rejected } {
     parse_check_src_len(src.len)?
-    let tree = new_surface_for(src.len)
+    let tree = new_surface()
     let comments: Vec<Trivia> = Vec.new()
     let tokens: Vec<LexToken> = Vec.new()
-    let (shebang, had_bom) = lex_for_format(src, mut tree.docs, mut comments, mut tokens)?
-    let mod_res: Result<(Surface, Vec<LexToken>, Option<TextSpan>), Rejected> = try {
-        let c = ParseCursor { tokens: move tokens, pos: 0, binds: Vec.new() }
+    let (shebang, had_bom) = try {
+        lex_for_format(src, mut tree.docs, mut comments, mut tokens)?
+    } catch {
+        Rejected { diags } => fail parse_widen_sites(src, [], move diags)
+    }
+    parse_reserve_surface(mut tree, tokens.len(), false)
+    let c = ParseCursor { tokens: move tokens, pos: 0, binds: Vec.new() }
+    let first_ns_span: Option<TextSpan> = Option.None
+    let mod_err: Option<Vec<Diag>> = try {
         if tree.docs.len() != 0 { docs_attached(src, tree.docs)? }
         let namespace_offset: Option<u32> = if at_kw(c, Keyword.Namespace) { Option.Some(peek_lo(c)) } else { Option.None }
-        let first_ns_span: Option<TextSpan> = Option.None
-        if eat_kw(mut c, Keyword.Namespace) {
-            let ns_lo = namespace_offset ?? 0u32
+        if namespace_offset is .Some(ns_lo) {
+            skip_token(mut c)
             tree.ns = parse_namespace_line(mut c)?
-            first_ns_span = Option.Some(parsed_span(c, ns_lo))
+            let ns_sp = parsed_span(c, ns_lo)
+            tree.ns_span = .Some(ns_sp)
+            first_ns_span = .Some(ns_sp)
         }
         let current = tree.ns.clone()
         loop {
@@ -597,46 +554,52 @@ pub fn parse_for_format(src: str) -> ParsedFile fails { Rejected } {
             try {
                 let attrs = parse_attrs(mut c, mut tree)?
                 let head = peek_lo(c)
-                let vis = parse_vis_written(mut c)?
-                let private_item = vis is VisWritten.Priv
+                let (vis, vis_span) = parse_vis(mut c)?
                 let ownership = parse_decl_ownership(mut c)?
                 parse_item(mut c, mut tree)?
                 let i = tree.items.len() - 1
-                tree.items[i].private_item = private_item; tree.items[i].vis = vis; tree.items[i].attrs = attrs; tree.items[i].span.lo = lo
-                tree.items[i].ns = current.clone(); tree.items[i].head = head; tree.items[i].ownership = ownership
+                tree.items[i].private_item = vis is .Private
+                tree.items[i].vis = vis
+                tree.items[i].vis_span = .Some(vis_span)
+                tree.items[i].attrs = attrs
+                tree.items[i].span.lo = lo
+                tree.items[i].ns = current.clone()
+                tree.items[i].head = head
+                tree.items[i].ownership = ownership
             } catch { Rejected { diags } => fail parse_eof_unclosed(c, diags) }
             continue
         }
         if tree.docs.len() != 0 { validate_docs(tree, namespace_offset)? }
-        Result<(Surface, Vec<LexToken>, Option<TextSpan>), Rejected>.Ok((move tree, move c.tokens, first_ns_span))
+        Option<Vec<Diag>>.None
     } catch {
-        Rejected { diags } => Result<(Surface, Vec<LexToken>, Option<TextSpan>), Rejected>.Err(parse_widen_sites(src, diags))
+        Rejected { diags } => Option<Vec<Diag>>.Some(diags)
     }
-    match mod_res {
-        .Ok(ok) => {
-            let (t, toks, ns_sp) = move ok
-            return ParsedFile { tree: move t, tokens: move toks, comments: move comments, shebang, had_bom, data_root: Option.None, first_ns_span: ns_sp }
+    match mod_err {
+        .None => {
+            return ParsedFile { tree: move tree, tokens: move c.tokens, comments: move comments, shebang, had_bom, data_root: Option.None, first_ns_span }
         }
-        .Err(mod_err) => {
+        .Some(diags) => {
+            let widened = parse_widen_sites(src, tree.pats.view_of(), move diags)
             // fallback for standalone data/manifest files such as package.blood and workspace.blood
-            let dtree = new_surface_for(src.len)
+            let dtree = new_surface()
             let dcomments: Vec<Trivia> = Vec.new()
             let dtokens: Vec<LexToken> = Vec.new()
             let data_res: Result<(Surface, Vec<LexToken>, Vec<Trivia>, SurfaceExprId), Rejected> = try {
                 let _ = lex_for_format(src, mut dtree.docs, mut dcomments, mut dtokens)?
-                let c = ParseCursor { tokens: move dtokens, pos: 0, binds: Vec.new() }
-                let root = parse_expr(mut c, mut dtree)?
-                if !(peek_kind(c) is Tok.End) { fail parse_gap(peek_lo(c), "expected end of file after the value") }
-                Result<(Surface, Vec<LexToken>, Vec<Trivia>, SurfaceExprId), Rejected>.Ok((move dtree, move c.tokens, move dcomments, root))
+                parse_reserve_exprs(mut dtree.exprs, dtokens.len())
+                let dc = ParseCursor { tokens: move dtokens, pos: 0, binds: Vec.new() }
+                let root = parse_expr(mut dc, mut dtree)?
+                if !(peek_kind(dc) is Tok.End) { fail parse_gap(peek_lo(dc), "expected end of file after the value") }
+                Result<(Surface, Vec<LexToken>, Vec<Trivia>, SurfaceExprId), Rejected>.Ok((move dtree, move dc.tokens, move dcomments, root))
             } catch {
-                Rejected { diags } => Result<(Surface, Vec<LexToken>, Vec<Trivia>, SurfaceExprId), Rejected>.Err(Rejected { diags })
+                Rejected { diags: ddiags } => Result<(Surface, Vec<LexToken>, Vec<Trivia>, SurfaceExprId), Rejected>.Err(Rejected { diags: ddiags })
             }
             match data_res {
                 .Ok(dok) => {
                     let (t, toks, comms, root) = move dok
                     return ParsedFile { tree: move t, tokens: move toks, comments: move comms, shebang, had_bom, data_root: Option.Some(root), first_ns_span: Option.None }
                 }
-                .Err(_) => fail mod_err,
+                .Err(_) => fail widened,
             }
         }
     }
@@ -650,46 +613,29 @@ function patchItem(src: string): string {
   out = replaceExact(
     out,
     "parse/item.blood",
-    "record vis on struct/variant fields",
-    `    let private = parse_vis(mut c)? is Vis.Private
-    let name = parse_ident(mut c)?
-    expect_punct(mut c, Punct.Colon)?;
-    let ty = parse_type(mut c, mut tree)?
-    let default: Option<SurfaceExprId> = if eat_punct(mut c, Punct.Assign) { Option.Some(parse_expr(mut c, mut tree)?) } else { Option.None }
-    SurfaceField { name, ty, default, span: parsed_span(c, lo), attrs, private }`,
-    `    let vis = parse_vis_written(mut c)?
-    let private = vis is VisWritten.Priv
-    let name = parse_ident(mut c)?
-    expect_punct(mut c, Punct.Colon)?;
-    let ty = parse_type(mut c, mut tree)?
-    let default: Option<SurfaceExprId> = if eat_punct(mut c, Punct.Assign) { Option.Some(parse_expr(mut c, mut tree)?) } else { Option.None }
-    SurfaceField { name, ty, default, span: parsed_span(c, lo), attrs, private, vis }`,
-  );
-  out = replaceExact(
-    out,
-    "parse/item.blood",
-    "record vis and positional marker on enum variants",
-    `        let private = parse_vis(mut c)? is Vis.Private
-        let name_lo = peek_lo(c)
-        let name = parse_ident(mut c)?
-        if name_seen_take(mut seen, name, lo) is Option.Some(prior) {
-            fail parse_gap(name_lo, "duplicate enum variant \`\${name}\`, first declared at byte \${prior}")
+    "record positional marker on enum variants",
+    `        let fields: Vec<SurfaceField> = if at_punct(c, Punct.LBrace) {
+            item_fields(mut c, mut tree, var_owner, generics)?
+        } else if at_punct(c, Punct.LParen) {
+            item_positional_fields(mut c, mut tree)?
+        } else {
+            Vec.new()
         }
-        let fields: Vec<SurfaceField> = if at_punct(c, Punct.LBrace) { item_fields(mut c, mut tree)? }
-            else if at_punct(c, Punct.LParen) { item_positional_fields(mut c, mut tree)? } else { Vec.new() }
-        variants.push(SurfaceVariant { name, fields, span: parsed_span(c, lo), attrs, private });`,
-    `        let vis = parse_vis_written(mut c)?
-        let private = vis is VisWritten.Priv
-        let name_lo = peek_lo(c)
-        let name = parse_ident(mut c)?
-        if name_seen_take(mut seen, name, lo) is Option.Some(prior) {
-            fail parse_gap(name_lo, "duplicate enum variant \`\${name}\`, first declared at byte \${prior}")
+        variants.push(SurfaceVariant {
+            name, fields, span: parsed_span(c, lo), attrs, private, vis, vis_span: .Some(vis_span),
+        })`,
+    `        let is_positional = !at_punct(c, Punct.LBrace) && at_punct(c, Punct.LParen)
+        let fields: Vec<SurfaceField> = if at_punct(c, Punct.LBrace) {
+            item_fields(mut c, mut tree, var_owner, generics)?
+        } else if is_positional {
+            item_positional_fields(mut c, mut tree)?
+        } else {
+            Vec.new()
         }
-        let is_positional = !at_punct(c, Punct.LBrace) && at_punct(c, Punct.LParen)
-        let fields: Vec<SurfaceField> = if at_punct(c, Punct.LBrace) { item_fields(mut c, mut tree)? }
-            else if is_positional { item_positional_fields(mut c, mut tree)? } else { Vec.new() }
         if is_positional { let _ = tree.notes.positional_variants.insert(lo) }
-        variants.push(SurfaceVariant { name, fields, span: parsed_span(c, lo), attrs, private, vis });`,
+        variants.push(SurfaceVariant {
+            name, fields, span: parsed_span(c, lo), attrs, private, vis, vis_span: .Some(vis_span),
+        })`,
   );
   out = replaceExact(
     out,
@@ -739,6 +685,10 @@ function patchItem(src: string): string {
         if at_punct(c, Punct.Pipe) || at_punct(c, Punct.LParen) || at_punct(c, Punct.Dot) || at_punct(c, Punct.LBracket) { fail parse_gap(peek_lo(c), "origin paths in a from clause") }
         (Option.Some(names), braced)
     }
+}
+
+priv fn item_from(mut c: ParseCursor) -> Option<Vec<str>> fails { Rejected } {
+    item_from_with_style(mut c)?.0
 }`,
   );
   out = replaceExact(
@@ -751,40 +701,14 @@ function patchItem(src: string): string {
   out = replaceExact(
     out,
     "parse/item.blood",
-    "record vis and raw extern attrs on item_members_rest",
+    "record raw extern attrs on item_members_rest",
     `        let raw_attrs = parse_attrs(mut c, mut tree)?
-        let objc_attr = if owner is ItemOwner.Extern { parse_objc_extern_attr(tree, raw_attrs)? } else { ObjcExternAttr { binding: Option.None, rest: raw_attrs } }
-        let private_item = parse_vis(mut c)? is Vis.Private
-        expect_kw(mut c, Keyword.Fn)?;
-        let name_lo = peek_lo(c)
-        let name = if owner is ItemOwner.Extern { parse_ident(mut c)? } else { parse_type_path(mut c)? }
-        let name_span = parsed_span(c, name_lo)
-        let item = item_fn(mut c, mut tree, move name, lo, owner, move objc_attr.binding)?
-        if name_seen_take(mut seen, item.name, name_span.lo) is Option.Some(prior_lo) {
-            fail parse_gap(name_span.lo, "duplicate member \`\${item.name}\`, first declared at byte \${prior_lo}")
-        }
-        item.name_span = name_span
-        item.private_item = private_item;
-        item.attrs = objc_attr.rest;`,
+        let objc_attr = if owner is ItemOwner.Extern { parse_objc_extern_attr(tree, raw_attrs)? } else { ObjcExternAttr { binding: Option.None, rest: raw_attrs } }`,
     `        let raw_attrs = parse_attrs(mut c, mut tree)?
         if owner is ItemOwner.Extern && raw_attrs.len() != 0 {
             tree.notes.extern_raw_attrs.insert(lo, raw_attrs.clone())
         }
-        let objc_attr = if owner is ItemOwner.Extern { parse_objc_extern_attr(tree, raw_attrs)? } else { ObjcExternAttr { binding: Option.None, rest: raw_attrs } }
-        let vis = parse_vis_written(mut c)?
-        let private_item = vis is VisWritten.Priv
-        expect_kw(mut c, Keyword.Fn)?;
-        let name_lo = peek_lo(c)
-        let name = if owner is ItemOwner.Extern { parse_ident(mut c)? } else { parse_type_path(mut c)? }
-        let name_span = parsed_span(c, name_lo)
-        let item = item_fn(mut c, mut tree, move name, lo, owner, move objc_attr.binding)?
-        if name_seen_take(mut seen, item.name, name_span.lo) is Option.Some(prior_lo) {
-            fail parse_gap(name_span.lo, "duplicate member \`\${item.name}\`, first declared at byte \${prior_lo}")
-        }
-        item.name_span = name_span
-        item.private_item = private_item;
-        item.vis = vis;
-        item.attrs = objc_attr.rest;`,
+        let objc_attr = if owner is ItemOwner.Extern { parse_objc_extern_attr(tree, raw_attrs)? } else { ObjcExternAttr { binding: Option.None, rest: raw_attrs } }`,
   );
   return out;
 }
@@ -810,7 +734,8 @@ function patchControl(src: string): string {
     "parse/control.blood",
     "record empty_blocks, synthetic_blocks, and let_asserts in parse_brace_rest",
     `    if c.binds.len() == bind_base && stmts.len() == 0 && tail is Option.None {
-        tail = Option.Some { value: emit_expr(mut tree, TextSpan { lo: end.lo, hi: end.lo }, move SurfaceExprKind.Lit { spelling: "()" }) }
+        let unit = emit_expr(mut tree, TextSpan { lo, hi: end.hi }, move .Lit { spelling: "()" })
+        tail = .Some(unit)
     }
     while c.binds.len() > bind_base {
         let b = c.binds.pop() ?? break
@@ -834,7 +759,8 @@ function patchControl(src: string): string {
     emit_expr(mut tree, TextSpan { lo, hi: end.hi }, move SurfaceExprKind.Block { stmts, tail })`,
     `    let is_empty_block = c.binds.len() == bind_base && stmts.len() == 0 && tail is Option.None
     if is_empty_block {
-        tail = Option.Some { value: emit_expr(mut tree, TextSpan { lo: end.lo, hi: end.lo }, move SurfaceExprKind.Lit { spelling: "()" }) }
+        let unit = emit_expr(mut tree, TextSpan { lo, hi: end.hi }, move .Lit { spelling: "()" })
+        tail = .Some(unit)
     }
     while c.binds.len() > bind_base {
         let b = c.binds.pop() ?? break
@@ -866,21 +792,6 @@ function patchControl(src: string): string {
   return out;
 }
 
-function patchConstruct(src: string): string {
-  return replaceExact(
-    src,
-    "parse/construct.blood",
-    "record shorthand flag on SurfaceExprField",
-    `        let value = if eat_punct(mut c, Punct.Colon) { parse_expr(mut c, mut tree)? }
-            else { emit_expr(mut tree, span, move SurfaceExprKind.Path { name: name.clone() }) }
-        fields.push(SurfaceExprField { name, value })`,
-    `        let has_colon = eat_punct(mut c, Punct.Colon)
-        let value = if has_colon { parse_expr(mut c, mut tree)? }
-            else { emit_expr(mut tree, span, move SurfaceExprKind.Path { name: name.clone() }) }
-        fields.push(SurfaceExprField { name, value, shorthand: !has_colon })`,
-  );
-}
-
 function patchClosure(src: string): string {
   let out = src;
   out = replaceExact(
@@ -901,17 +812,17 @@ function patchClosure(src: string): string {
         BlockHeader.ParenReturn => {
             expect_punct(mut c, Punct.LParen)?
             while !eat_punct(mut c, Punct.RParen) {
-                params.push(parse_closure_param(mut c, mut tree, false)?)
+                params.push(parse_closure_param(mut c, mut tree)?)
                 parse_sep(mut c, Punct.RParen, "comma, newline")?
             }
             expect_punct(mut c, Punct.Arrow)?
-            let r = parse_type_no_fat_arrow(mut c, mut tree)?
+            let r = parse_type_in(mut c, mut tree, .Result)?
             expect_punct(mut c, Punct.FatArrow)?
             Option.Some { value: r }
         }
         _ => {
             while !eat_punct(mut c, Punct.FatArrow) {
-                params.push(parse_closure_param(mut c, mut tree, false)?)
+                params.push(parse_closure_param(mut c, mut tree)?)
                 if !eat_punct(mut c, Punct.Comma) && !at_punct(c, Punct.FatArrow) {
                     fail parse_gap(peek_lo(c), "expected comma or =>")
                 }
@@ -927,18 +838,18 @@ function patchClosure(src: string): string {
         BlockHeader.ParenReturn => {
             expect_punct(mut c, Punct.LParen)?
             while !eat_punct(mut c, Punct.RParen) {
-                params.push(parse_closure_param(mut c, mut tree, false)?)
+                params.push(parse_closure_param(mut c, mut tree)?)
                 parse_sep(mut c, Punct.RParen, "comma, newline")?
             }
             expect_punct(mut c, Punct.Arrow)?
-            let r = parse_type_no_fat_arrow(mut c, mut tree)?
+            let r = parse_type_in(mut c, mut tree, .Result)?
             expect_punct(mut c, Punct.FatArrow)?
             arrow_hi = c.last_hi
             Option.Some { value: r }
         }
         _ => {
             while !eat_punct(mut c, Punct.FatArrow) {
-                params.push(parse_closure_param(mut c, mut tree, false)?)
+                params.push(parse_closure_param(mut c, mut tree)?)
                 if !eat_punct(mut c, Punct.Comma) && !at_punct(c, Punct.FatArrow) {
                     fail parse_gap(peek_lo(c), "expected comma or =>")
                 }
@@ -968,18 +879,6 @@ function patchPat(src: string): string {
   out = replaceExact(
     out,
     "parse/pat.blood",
-    "record shorthand on SurfacePatField",
-    `        let pat: SurfacePatId = if eat_punct(mut c, Punct.Colon) { parse_pat(mut c, mut tree)? }
-            else { pat_node(mut tree, at, move SurfacePatKind.Name { path: name.clone() }) }
-        fields.push(SurfacePatField { name, pat });`,
-    `        let has_colon = eat_punct(mut c, Punct.Colon)
-        let pat: SurfacePatId = if has_colon { parse_pat(mut c, mut tree)? }
-            else { pat_node(mut tree, at, move SurfacePatKind.Name { path: name.clone() }) }
-        fields.push(SurfacePatField { name, pat, shorthand: !has_colon });`,
-  );
-  out = replaceExact(
-    out,
-    "parse/pat.blood",
     "record quote_lit_variants on $t.V pattern",
     `            let name = parse_word_name(mut c, WordPosition.Member)?
             Option.Some(emit_expr(mut tree, at, move SurfaceExprKind.Lit { spelling: "\\"$name\\"" }))`,
@@ -987,6 +886,19 @@ function patchPat(src: string): string {
             let lit_id = emit_expr(mut tree, at, move SurfaceExprKind.Lit { spelling: "\\"$name\\"" })
             let _ = tree.notes.quote_lit_variants.insert(lit_id.index().to_u32())
             Option.Some(lit_id)`,
+  );
+  out = replaceExact(
+    out,
+    "parse/pat.blood",
+    "record quote_pos_variants on positional $t.$v(...) pattern",
+    `    } else if at_punct(c, .LParen) && !peek_newline(c) {
+        pat_positional_list(mut c, mut tree, mut fields)?
+        false`,
+    `    } else if at_punct(c, .LParen) && !peek_newline(c) {
+        let pos_lo = peek_lo(c)
+        pat_positional_list(mut c, mut tree, mut fields)?
+        tree.notes.quote_pos_variants.insert(tree.pats.len().to_u32(), TextSpan { lo: pos_lo, hi: c.last_hi })
+        false`,
   );
   return out;
 }
@@ -1015,50 +927,48 @@ function patchType(src: string): string {
   out = replaceExact(
     out,
     "parse/type.blood",
-    "record ClosureTypeStyle.ParenArrow, ParenFatArrow, and Pipe",
-    `    if at_punct(c, Punct.LParen) && type_arrow_follows(c, allow_fat_arrow) {
+    "record ClosureTypeStyle.ParenArrow and Pipe",
+    `    if at_punct(c, .LParen) && type_arrow_follows(c) {
         skip_token(mut c);
         let params = type_inputs(mut c, mut tree, Punct.RParen)?;
         skip_token(mut c);
-        let ret = parse_type_inner(mut c, mut tree, allow_fat_arrow)?;
+        let ret = parse_type_in(mut c, mut tree, .Result)?
         let from_clause = type_ceiling(mut c)?;
         let forwards_fails = type_forwards(mut c)?;
         (emit_type(mut tree, parsed_span(c, lo), move SurfaceTypeKind.Closure { params, ret: Option.Some(ret), from_clause, forwards_fails }), false)
     } else if eat_kw(mut c, Keyword.Fn) {
         expect_punct(mut c, Punct.LParen)?;
         let params = type_inputs(mut c, mut tree, Punct.RParen)?;
-        let ret = type_ret(mut c, mut tree, allow_fat_arrow)?;
+        let ret = type_ret(mut c, mut tree)?
         (emit_type(mut tree, parsed_span(c, lo), move SurfaceTypeKind.Fn { params, ret }), false)
     } else if eat_punct(mut c, Punct.Or) {
-        let ret = type_ret(mut c, mut tree, allow_fat_arrow)?;
+        let ret = type_ret(mut c, mut tree)?
         let from_clause = type_ceiling(mut c)?;
         let forwards_fails = type_forwards(mut c)?;
         (emit_type(mut tree, parsed_span(c, lo), move SurfaceTypeKind.Closure { params: Vec.new(), ret, from_clause, forwards_fails }), false)
     } else if eat_punct(mut c, Punct.Pipe) {
         let params = type_inputs(mut c, mut tree, Punct.Pipe)?;
-        let ret = type_ret(mut c, mut tree, allow_fat_arrow)?;
+        let ret = type_ret(mut c, mut tree)?
         let from_clause = type_ceiling(mut c)?;
         let forwards_fails = type_forwards(mut c)?;
         (emit_type(mut tree, parsed_span(c, lo), move SurfaceTypeKind.Closure { params, ret, from_clause, forwards_fails }), false)`,
-    `    if at_punct(c, Punct.LParen) && type_arrow_follows(c, allow_fat_arrow) {
+    `    if at_punct(c, .LParen) && type_arrow_follows(c) {
         skip_token(mut c);
         let params = type_inputs(mut c, mut tree, Punct.RParen)?;
-        let is_fat_arrow = at_punct(c, Punct.FatArrow)
         skip_token(mut c);
-        let ret = parse_type_inner(mut c, mut tree, allow_fat_arrow)?;
+        let ret = parse_type_in(mut c, mut tree, .Result)?
         let from_clause = type_ceiling(mut c)?;
         let forwards_fails = type_forwards(mut c)?;
         let tid = emit_type(mut tree, parsed_span(c, lo), move SurfaceTypeKind.Closure { params, ret: Option.Some(ret), from_clause, forwards_fails })
-        let cstyle = if is_fat_arrow { ClosureTypeStyle.ParenFatArrow } else { ClosureTypeStyle.ParenArrow }
-        tree.notes.closure_type_styles.insert(tid.index().to_u32(), cstyle)
+        tree.notes.closure_type_styles.insert(tid.index().to_u32(), ClosureTypeStyle.ParenArrow)
         (tid, false)
     } else if eat_kw(mut c, Keyword.Fn) {
         expect_punct(mut c, Punct.LParen)?;
         let params = type_inputs(mut c, mut tree, Punct.RParen)?;
-        let ret = type_ret(mut c, mut tree, allow_fat_arrow)?;
+        let ret = type_ret(mut c, mut tree)?
         (emit_type(mut tree, parsed_span(c, lo), move SurfaceTypeKind.Fn { params, ret }), false)
     } else if eat_punct(mut c, Punct.Or) {
-        let ret = type_ret(mut c, mut tree, allow_fat_arrow)?;
+        let ret = type_ret(mut c, mut tree)?
         let from_clause = type_ceiling(mut c)?;
         let forwards_fails = type_forwards(mut c)?;
         let tid = emit_type(mut tree, parsed_span(c, lo), move SurfaceTypeKind.Closure { params: Vec.new(), ret, from_clause, forwards_fails })
@@ -1066,7 +976,7 @@ function patchType(src: string): string {
         (tid, false)
     } else if eat_punct(mut c, Punct.Pipe) {
         let params = type_inputs(mut c, mut tree, Punct.Pipe)?;
-        let ret = type_ret(mut c, mut tree, allow_fat_arrow)?;
+        let ret = type_ret(mut c, mut tree)?
         let from_clause = type_ceiling(mut c)?;
         let forwards_fails = type_forwards(mut c)?;
         let tid = emit_type(mut tree, parsed_span(c, lo), move SurfaceTypeKind.Closure { params, ret, from_clause, forwards_fails })
@@ -1096,11 +1006,13 @@ function patchExpr(src: string): string {
     out,
     "parse/expr.blood",
     "record inclusive_bounds on inclusive_for_bound",
-    `    let args: Vec<SurfaceArg> = [SurfaceArg { binder: Binder.View, value: end }]
-    emit_expr(mut tree, span, move SurfaceExprKind.Call { callee, type_args: [], args })
+    `    let args: Vec<SurfaceArg> = [SurfaceArg { binder: .View, value: end }]
+    let call_k: SurfaceExprKind = .Call { callee, type_args: [], args }
+    emit_expr(mut tree, span, move call_k)
 }`,
-    `    let args: Vec<SurfaceArg> = [SurfaceArg { binder: Binder.View, value: end }]
-    let wrapped = emit_expr(mut tree, span, move SurfaceExprKind.Call { callee, type_args: [], args })
+    `    let args: Vec<SurfaceArg> = [SurfaceArg { binder: .View, value: end }]
+    let call_k: SurfaceExprKind = .Call { callee, type_args: [], args }
+    let wrapped = emit_expr(mut tree, span, move call_k)
     tree.notes.inclusive_bounds.insert(wrapped.index().to_u32(), end)
     wrapped
 }`,
@@ -1108,25 +1020,22 @@ function patchExpr(src: string): string {
   out = replaceExact(
     out,
     "parse/expr.blood",
-    "record inclusive_slice_his on inclusive_upper_bound",
-    `    let one_id = emit_expr(mut tree, TextSpan { lo: span.hi, hi: span.hi }, move SurfaceExprKind.Lit { spelling: "1" })
-    emit_expr(mut tree, span, move SurfaceExprKind.Binary { op: std.meta.BinOp.Add, lhs: end, rhs: one_id })
+    "record range_exprs on emit_range_inclusive_call",
+    `pub fn emit_range_inclusive_call(
+    mut tree: Surface,
+    span: TextSpan,
+    start: SurfaceExprId,
+    end: SurfaceExprId,
+) -> SurfaceExprId {
+    emit_std_iter_range_call(mut tree, span, SYNTHETIC_RANGE_INCLUSIVE, start, end)
 }`,
-    `    let one_id = emit_expr(mut tree, TextSpan { lo: span.hi, hi: span.hi }, move SurfaceExprKind.Lit { spelling: "1" })
-    let wrapped = emit_expr(mut tree, span, move SurfaceExprKind.Binary { op: std.meta.BinOp.Add, lhs: end, rhs: one_id })
-    tree.notes.inclusive_slice_his.insert(wrapped.index().to_u32(), end)
-    wrapped
-}`,
-  );
-  out = replaceExact(
-    out,
-    "parse/expr.blood",
-    "record range_exprs on emit_range_inclusive_call and emit_range_expr_call",
-    `pub fn emit_range_inclusive_call(mut tree: Surface, span: TextSpan, start: SurfaceExprId, end: SurfaceExprId) -> SurfaceExprId {
-    emit_std_iter_range_call(mut tree, span, "range_inclusive", start, end)
-}`,
-    `pub fn emit_range_inclusive_call(mut tree: Surface, span: TextSpan, start: SurfaceExprId, end: SurfaceExprId) -> SurfaceExprId {
-    let id = emit_std_iter_range_call(mut tree, span, "range_inclusive", start, end)
+    `pub fn emit_range_inclusive_call(
+    mut tree: Surface,
+    span: TextSpan,
+    start: SurfaceExprId,
+    end: SurfaceExprId,
+) -> SurfaceExprId {
+    let id = emit_std_iter_range_call(mut tree, span, SYNTHETIC_RANGE_INCLUSIVE, start, end)
     tree.notes.range_exprs.insert(id.index().to_u32(), RangeExprNote { lhs: start, rhs: end, inclusive: true })
     id
 }`,
@@ -1135,11 +1044,21 @@ function patchExpr(src: string): string {
     out,
     "parse/expr.blood",
     "record range_exprs on emit_range_expr_call",
-    `priv fn emit_range_expr_call(mut tree: Surface, span: TextSpan, start: SurfaceExprId, end: SurfaceExprId) -> SurfaceExprId {
-    emit_std_iter_range_call(mut tree, span, "range", start, end)
+    `priv fn emit_range_expr_call(
+    mut tree: Surface,
+    span: TextSpan,
+    start: SurfaceExprId,
+    end: SurfaceExprId,
+) -> SurfaceExprId {
+    emit_std_iter_range_call(mut tree, span, SYNTHETIC_RANGE_HALF_OPEN, start, end)
 }`,
-    `priv fn emit_range_expr_call(mut tree: Surface, span: TextSpan, start: SurfaceExprId, end: SurfaceExprId) -> SurfaceExprId {
-    let id = emit_std_iter_range_call(mut tree, span, "range", start, end)
+    `priv fn emit_range_expr_call(
+    mut tree: Surface,
+    span: TextSpan,
+    start: SurfaceExprId,
+    end: SurfaceExprId,
+) -> SurfaceExprId {
+    let id = emit_std_iter_range_call(mut tree, span, SYNTHETIC_RANGE_HALF_OPEN, start, end)
     tree.notes.range_exprs.insert(id.index().to_u32(), RangeExprNote { lhs: start, rhs: end, inclusive: false })
     id
 }`,
@@ -1148,10 +1067,10 @@ function patchExpr(src: string): string {
     out,
     "parse/expr.blood",
     "record labeled_arg_packs on expr_args_labeled",
-    `    let value = emit_expr(mut tree, at, move SurfaceExprKind.Construct { head, fields: labels, update: Option.None });
+    `    let value = emit_expr(mut tree, at, move .Construct { head, fields: labels, update })
     let placed: Vec<SurfaceArg> = args`,
-    `    let value = emit_expr(mut tree, at, move SurfaceExprKind.Construct { head, fields: labels, update: Option.None });
-    let _ = tree.notes.labeled_arg_packs.insert(value.index().to_u32());
+    `    let value = emit_expr(mut tree, at, move .Construct { head, fields: labels, update })
+    let _ = tree.notes.labeled_arg_packs.insert(value.index().to_u32())
     let placed: Vec<SurfaceArg> = args`,
   );
   out = replaceExact(
@@ -1339,14 +1258,14 @@ function patchExpr(src: string): string {
     "parse/expr.blood",
     "record postfix_catches on expr_catch_suffix",
     `        let body: SurfaceExprId = match tree.exprs[out.index()].kind {
-            SurfaceExprKind.Call { .. } | SurfaceExprKind.DotCall { .. } => emit_expr(mut tree, base_span, move SurfaceExprKind.Propagate { operand: out }),
+            .Call | .DotCall | .TaggedFormat => emit_expr(mut tree, base_span, move .Propagate { operand: out }),
             _ => out,
         }
         skip_token(mut c)
         let ParseArms { arms, pass_on } = parse_arms(mut c, mut tree, true)?
         out = emit_expr(mut tree, parsed_span(c, lo), move SurfaceExprKind.Try { body, arms, pass_on })`,
     `        let orig_base = out
-        let auto_propagated = tree.exprs[out.index()].kind is SurfaceExprKind.Call | SurfaceExprKind.DotCall
+        let auto_propagated = tree.exprs[out.index()].kind is SurfaceExprKind.Call | SurfaceExprKind.DotCall | SurfaceExprKind.TaggedFormat
         let body: SurfaceExprId = if auto_propagated {
             emit_expr(mut tree, base_span, move SurfaceExprKind.Propagate { operand: out })
         } else { out }
@@ -1396,7 +1315,6 @@ const PATCHES: Record<string, (src: string) => string> = {
   "parse.blood": patchParse,
   "parse/item.blood": patchItem,
   "parse/control.blood": patchControl,
-  "parse/construct.blood": patchConstruct,
   "parse/closure.blood": patchClosure,
   "parse/pat.blood": patchPat,
   "parse/type.blood": patchType,

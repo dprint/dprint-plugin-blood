@@ -19,6 +19,7 @@ pub fn types_showcase(
     slice: [u8],
     arr: [u32; 4],
     buffer: buf<f32>,
+    plain_buf: buf,
     vec4: simd<f32, 4>,
     single_tup: (i64,),
     pair: (i64, bool),
@@ -37,6 +38,7 @@ pub fn types_showcase(
     slice: [u8],
     arr: [u32; 4],
     buffer: buf<f32>,
+    plain_buf: buf,
     vec4: simd<f32, 4>,
     single_tup: (i64,),
     pair: (i64, bool),
@@ -54,7 +56,6 @@ pub fn closure_types(
     a: i64 -> bool,
     b: () -> u64,
     c: (i64, mut Vec<u8>, move str) -> bool from { a } fails E,
-    d: (i64) => i64,
     e: |i64, u64| -> bool,
     f: || -> u64,
 ) {
@@ -66,7 +67,6 @@ pub fn closure_types(
     a: i64 -> bool,
     b: () -> u64,
     c: (i64, mut Vec<u8>, move str) -> bool from { a } fails E,
-    d: (i64) => i64,
     e: |i64, u64| -> bool,
     f: || -> u64,
 )

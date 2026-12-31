@@ -317,16 +317,13 @@ priv fn flatten_block_into(
                 out.push(FlatStmt.Expr { id: expr_id })
                 return
             }
+            if tree.notes.empty_blocks.contains(raw_id) {
+                return
+            }
             for s in stmts {
                 out.push(FlatStmt.Expr { id: s })
             }
             if tail is Option.Some(t) {
-                // empty block synthesized `()` has lo == hi; skip if synthetic continuation was empty
-                let tsp = tree.exprs[t.index()].span
-                if tsp.lo == tsp.hi
-                    && tree.exprs[t.index()].kind is blood.SurfaceExprKind.Lit { spelling: "()" } {
-                    return
-                }
                 flatten_block_into(tree, tokens, t, false, mut out)
             }
         },

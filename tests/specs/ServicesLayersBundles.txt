@@ -1,13 +1,13 @@
 == service and shareable service with default layer ==
 pub shareable service Clock default Clock.System {
     pub fn now_ns() -> u64;
-    pub fn sleep(ms: u64);
+    pub fn sleep(ms: u64 = 100);
 }
 
 [expect]
 pub shareable service Clock default Clock.System {
     pub fn now_ns() -> u64
-    pub fn sleep(ms: u64)
+    pub fn sleep(ms: u64 = 100)
 }
 
 == extern service with C symbols, ptr attr, variadic, and objc/indirect ==
@@ -15,6 +15,7 @@ pub extern service Libc {
     pub fn write(fd: i32, @ptr data: [u8], len: u64) -> i64 = "write";
     pub fn printf(@ptr fmt: [u8], ...args: u64) -> i32 = "printf";
     @objc("init")
+    /// Doc comment after extern binding attribute.
     pub fn init(obj: u64) -> u64;
     @indirect
     pub fn call_cb(fp: u64) -> i32;
@@ -25,6 +26,7 @@ pub extern service Libc {
     pub fn write(fd: i32, @ptr data: [u8], len: u64) -> i64 = "write"
     pub fn printf(@ptr fmt: [u8], ...args: u64) -> i32 = "printf"
     @objc("init")
+    /// Doc comment after extern binding attribute.
     pub fn init(obj: u64) -> u64
     @indirect
     pub fn call_cb(fp: u64) -> i32
@@ -60,9 +62,17 @@ pub layer Clock.Fixed(start: u64): Clock, Logger
 }
 
 == bundles and legacy layer bundle syntax ==
-pub bundle Host = { std.sys.Stdio, std.sys.Clock, std.sys.Env };
+pub bundle Host = {
+    std.sys.Stdio
+    std.sys.Clock
+    std.sys.Env
+};
 pub layer LegacyBundle = { Clock.Fixed, Logger.Null };
 
 [expect]
-pub bundle Host = { std.sys.Stdio, std.sys.Clock, std.sys.Env }
+pub bundle Host = {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Env,
+}
 pub layer LegacyBundle = { Clock.Fixed, Logger.Null }

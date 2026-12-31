@@ -20,7 +20,19 @@ pub fn derive_template() {
         match $scrutinee {
             ..$arms,
             $owner.$variant { a } => $body,
+            $owner.$variant(a, b) => $body,
+            $owner.Pos(a, b) => $body,
+            $(owner).$(get_var())(a, b) => $body,
+            $(owner).$(get_var()) { a } => $body,
             $pat => 0,
+        }
+        match provide {
+            VeryLongLayerAlpha,
+            VeryLongLayerBeta,
+            VeryLongLayerGamma,
+        } { get() }
+        {
+            _ => 1,
         }
     }
     let _ = q
@@ -48,7 +60,19 @@ pub fn derive_template() {
         match $scrutinee {
             ..$arms,
             $owner.$variant { a } => $body,
+            $owner.$variant(a, b) => $body,
+            $owner.Pos(a, b) => $body,
+            $(owner).$(get_var())(a, b) => $body,
+            $(owner).$(get_var()) { a } => $body,
             $pat => 0,
+        }
+        match provide {
+            VeryLongLayerAlpha,
+            VeryLongLayerBeta,
+            VeryLongLayerGamma,
+        } { get() }
+        {
+            _ => 1,
         }
     }
     let _ = q

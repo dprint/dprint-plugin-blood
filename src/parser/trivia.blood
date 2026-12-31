@@ -15,14 +15,6 @@ pub struct Trivia {
     pub span: TextSpan
 }
 
-/// Written visibility modifier on an item, field, variant, or member.
-@derive(Eq, Copy)
-pub enum VisWritten {
-    Default
-    Pub
-    Priv
-}
-
 /// Original surface spelling of a closure expression.
 @derive(Copy)
 pub enum ClosureStyle {
@@ -38,7 +30,6 @@ pub enum ClosureTypeStyle {
     Pipe
     BareArrow
     ParenArrow
-    ParenFatArrow
 }
 
 /// How a trailing closure was attached to a call or dot-call.
@@ -85,7 +76,6 @@ pub struct FormatNotes {
     pub labeled_arg_packs: Set<u32>
     pub range_exprs: Map<u32, RangeExprNote>
     pub inclusive_bounds: Map<u32, SurfaceExprId>
-    pub inclusive_slice_his: Map<u32, SurfaceExprId>
     pub compound_assigns: Map<u32, CompoundAssignNote>
     pub hoisted_indices: Map<u32, SurfaceExprId>
     pub postfix_catches: Map<u32, PostfixCatchNote>
@@ -98,6 +88,7 @@ pub struct FormatNotes {
     pub turbofish_calls: Set<u32>
     pub numbered_holes: Map<u32, u32>
     pub quote_lit_variants: Set<u32>
+    pub quote_pos_variants: Map<u32, TextSpan>
     pub positional_variants: Set<u32>
     pub legacy_bundles: Set<u32>
     pub extern_raw_attrs: Map<u32, Vec<SurfaceAttr>>
@@ -112,7 +103,6 @@ pub fn new_format_notes() -> FormatNotes {
         labeled_arg_packs: Set.new<u32>(),
         range_exprs: Map.new<u32, RangeExprNote>(),
         inclusive_bounds: Map.new<u32, SurfaceExprId>(),
-        inclusive_slice_his: Map.new<u32, SurfaceExprId>(),
         compound_assigns: Map.new<u32, CompoundAssignNote>(),
         hoisted_indices: Map.new<u32, SurfaceExprId>(),
         postfix_catches: Map.new<u32, PostfixCatchNote>(),
@@ -125,6 +115,7 @@ pub fn new_format_notes() -> FormatNotes {
         turbofish_calls: Set.new<u32>(),
         numbered_holes: Map.new<u32, u32>(),
         quote_lit_variants: Set.new<u32>(),
+        quote_pos_variants: Map.new<u32, TextSpan>(),
         positional_variants: Set.new<u32>(),
         legacy_bundles: Set.new<u32>(),
         extern_raw_attrs: Map.new<u32, Vec<SurfaceAttr>>(),

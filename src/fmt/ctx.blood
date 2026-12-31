@@ -1,10 +1,11 @@
 /// Shared formatter context, token lookup helpers, and generic delimited-list builders.
 namespace dprint.blood.fmt
 
-/// Parser lookahead context for disambiguating 1-element braced forms in `if`/`else if` conditions.
+/// Parser lookahead context for disambiguating braced forms in control/header conditions.
 @derive(Eq, Copy)
 pub enum IfCondMode {
     None,
+    HeaderNoCtor,
     DirectExpr { prefer_fields: bool },
     DirectPat { prefer_fields: bool },
 }
@@ -90,7 +91,9 @@ pub fn FmtCtx.if_cond_prefers_fields(ctx: FmtCtx, cond_lo: u32) -> bool {
         if kind is blood.Tok.End
             || (kind is blood.Tok.Punct { p: blood.Punct.Semi } && depth == 0u64) {
             break false
-        } else if kind is blood.Tok.Context { k: blood.ContextWord.Is } && depth == 0u64 {
+        } else if kind is blood.Tok.Context { k: blood.ContextWord.Is } && depth == 0u64
+            && !(i > start
+                && ctx.tokens[i - 1u64].kind is blood.Tok.Punct { p: blood.Punct.Dot }) {
             break false
         } else if kind is blood.Tok.Punct { p: blood.Punct.LBrace } && depth == 0u64 {
             if i == start { break false }
@@ -239,11 +242,11 @@ pub fn FmtCtx.path_doc(mut ctx: FmtCtx, path: str, span: blood.TextSpan) -> dpri
 }
 
 /// Emit written visibility prefix (`"pub "`, `"priv "`, or `""`).
-pub fn FmtCtx.vis_doc(mut ctx: FmtCtx, vis: blood.VisWritten) -> dprint.blood.doc.DocId {
+pub fn FmtCtx.vis_doc(mut ctx: FmtCtx, vis: blood.Vis) -> dprint.blood.doc.DocId {
     match vis {
-        blood.VisWritten.Pub => ctx.arena.text("pub "),
-        blood.VisWritten.Priv => ctx.arena.text("priv "),
-        blood.VisWritten.Default => dprint.blood.doc.EMPTY_DOC,
+        blood.Vis.Public => ctx.arena.text("pub "),
+        blood.Vis.Private => ctx.arena.text("priv "),
+        blood.Vis.Bare => dprint.blood.doc.EMPTY_DOC,
     }
 }
 
@@ -534,9 +537,7 @@ priv fn brace_followed_by_is(tokens: Vec<blood.LexToken>, open: u64) -> bool {
             blood.Tok.Punct { p: blood.Punct.LBrace } => continue(i + 1u64, d + 1u64),
             blood.Tok.Punct { p: blood.Punct.RBrace } => {
                 if d == 1u64 {
-                    let after = i + 1u64
-                    break after < n
-                        && (tokens[after].kind is blood.Tok.Context { k: blood.ContextWord.Is })
+                    break is_test_at(tokens, i + 1u64)
                 } else {
                     continue(i + 1u64, d - 1u64)
                 }
@@ -544,6 +545,19 @@ priv fn brace_followed_by_is(tokens: Vec<blood.LexToken>, open: u64) -> bool {
             _ => continue(i + 1u64, d),
         }
     }
+}
+
+priv fn is_test_at(tokens: Vec<blood.LexToken>, at: u64) -> bool {
+    let n = tokens.len()
+    if at >= n || !(tokens[at].kind is blood.Tok.Context { k: blood.ContextWord.Is }) {
+        return false
+    }
+    let tok = tokens[at]
+    if !tok.newline || n - at <= 1u64 { return true }
+    let next = tokens[at + 1u64]
+    !(next.kind is blood.Tok.Punct { p: blood.Punct.Colon }
+        || (next.kind is blood.Tok.Punct { p: blood.Punct.LParen }
+            && next.span.lo == tok.span.hi))
 }
 
 priv fn slice_contains_rhash(src: str, lo: u32, hi: u32) -> bool {

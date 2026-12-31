@@ -266,13 +266,6 @@ priv fn fmt_closure_type(
                 parts.push(fmt_type(mut ctx, r))
             }
         },
-        blood.ClosureTypeStyle.ParenFatArrow => {
-            parts.push(fmt_type_arg_list(mut ctx, "(", ")", params, sp))
-            if ret is Option.Some(r) {
-                parts.push(ctx.arena.text(" => "))
-                parts.push(fmt_type(mut ctx, r))
-            }
-        },
         blood.ClosureTypeStyle.Pipe => {
             if params.len() == 0u64 {
                 parts.push(ctx.arena.text("||"))
