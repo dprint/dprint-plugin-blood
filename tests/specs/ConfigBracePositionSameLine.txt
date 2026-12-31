@@ -32,8 +32,7 @@ pub fn compute(
 {
     if first > 0
     {
-        try
-        {
+        try {
             second
         } catch
         {
@@ -41,8 +40,7 @@ pub fn compute(
         }
     } else
     {
-        let a = try
-        {
+        let a = try {
             fallible()?
         }
         let b = all

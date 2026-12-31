@@ -212,9 +212,21 @@ pub fn fmt_item(
                 Option.Some(ctx.tree.exprs[body.index()].span.lo),
             )
             let is_empty = is_empty_block_expr(ctx, body)
-            let body_doc = fmt_block(mut ctx, body, ctx.force_brace_multiline())
+            let last_contract: Option<blood.SurfaceExprId> = if item.contracts.len() > 0u64 {
+                Option.Some(item.contracts[item.contracts.len() - 1u64].cond)
+            } else {
+                Option.None
+            }
+            let keep_same_line = !comment_before_body
+                && (match last_contract {
+                    Option.Some(cid) => header_expr_requires_same_line_brace(ctx, cid, false),
+                    Option.None => false,
+                })
+            let body_doc = fmt_block(mut ctx, body, !keep_same_line && ctx.force_brace_multiline())
             if comment_before_body {
                 parts.push(ctx.arena.triple(header, ctx.arena.hard_line(), body_doc))
+            } else if last_contract is Option.Some(cid) {
+                parts.push(attach_header_brace(mut ctx, header, body_doc, is_empty, cid, false))
             } else {
                 parts.push(ctx.attach_brace(header, body_doc, is_empty))
             }
@@ -340,11 +352,12 @@ pub fn fmt_item(
             }
             if guard is Option.Some(g) {
                 hparts.push(ctx.arena.text(" where "))
-                hparts.push(fmt_expr(mut ctx, g))
+                hparts.push(fmt_expr_header(mut ctx, g))
             }
             // distinguish `test "t" provide { ... } { ... }` from `test "t" { ... }`
             let bsp = ctx.tree.exprs[body.index()].span
             let target_body = body
+            let has_provide = false
             if bsp.lo.to_u64() < ctx.src.len && ctx.src.byte(bsp.lo.to_u64()) != '{' {
                 if ctx.tree.exprs[body.index()].kind is blood.SurfaceExprKind.Block {
                     tail: Option.Some(prov_id),
@@ -365,13 +378,27 @@ pub fn fmt_item(
                             ),
                         )
                         target_body = prov_body
+                        has_provide = true
                     }
                 }
             }
             let header = ctx.arena.concat(hparts)
             let is_empty = is_empty_block_expr(ctx, target_body)
-            let bdoc = fmt_block(mut ctx, target_body, ctx.force_brace_multiline())
-            parts.push(ctx.attach_brace(header, bdoc, is_empty))
+            let keep_same_line = !has_provide
+                && (match guard {
+                    Option.Some(g) => header_expr_requires_same_line_brace(ctx, g, false),
+                    Option.None => false,
+                })
+            let bdoc = fmt_block(
+                mut ctx,
+                target_body,
+                !keep_same_line && ctx.force_brace_multiline(),
+            )
+            if !has_provide && guard is Option.Some(g) {
+                parts.push(attach_header_brace(mut ctx, header, bdoc, is_empty, g, false))
+            } else {
+                parts.push(ctx.attach_brace(header, bdoc, is_empty))
+            }
         },
         blood.SurfaceItemKind.Trait { generics, members } => {
             let header = ctx.arena.concat(
@@ -1162,7 +1189,7 @@ priv fn fmt_fn_contracts(
         let kw_has_comments = (kw_trail is Option.Some) || kw_lead.has_any
         if kw_has_comments { has_comments = true }
 
-        let cond_doc = fmt_expr(mut ctx, c.cond)
+        let cond_doc = fmt_expr_header(mut ctx, c.cond)
         let cdoc = if kw_has_comments {
             let kw_word = if c.promise { "ensures" } else { "requires" }
             let kp: Vec<dprint.blood.doc.DocId> = [ctx.arena.text(kw_word)]
@@ -1513,12 +1540,13 @@ priv fn fmt_struct_fields(
 
 priv fn fmt_one_field(mut ctx: FmtCtx, f: blood.SurfaceField) -> dprint.blood.doc.DocId {
     let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
-    for a in f.attrs {
-        parts.push(fmt_attr(mut ctx, a))
-        parts.push(ctx.arena.hard_line())
+    let head_lo = match f.vis_span {
+        Option.Some(sp) => sp.lo,
+        Option.None => f.span.lo,
     }
+    emit_decl_attrs(mut ctx, f.attrs, f.span.lo, head_lo, mut parts)
     parts.push(ctx.vis_doc(f.vis))
-    let name_lo = find_param_name_lo(ctx, f.span.lo, ctx.tree.types[f.ty.index()].span.lo)
+    let name_lo = find_param_name_lo(ctx, head_lo, ctx.tree.types[f.ty.index()].span.lo)
     parts.push(ctx.ident_doc(f.name, name_lo))
     parts.push(ctx.arena.text(": "))
     parts.push(fmt_type(mut ctx, f.ty))
@@ -1527,6 +1555,46 @@ priv fn fmt_one_field(mut ctx: FmtCtx, f: blood.SurfaceField) -> dprint.blood.do
         parts.push(fmt_expr(mut ctx, def))
     }
     ctx.arena.concat(parts)
+}
+
+priv fn emit_decl_attrs(
+    mut ctx: FmtCtx,
+    attrs: Vec<blood.SurfaceAttr>,
+    decl_lo: u32,
+    head_lo: u32,
+    mut parts: Vec<dprint.blood.doc.DocId>,
+) {
+    if attrs.len() == 0u64 { return }
+    let prev_hi = decl_lo
+    for i in 0..attrs.len() {
+        let a = attrs[i].clone()
+        if i > 0u64 {
+            let lead = ctx.leading_comments(a.span.lo, prev_hi, false)
+            if lead.has_any {
+                parts.push(ctx.arena.hard_line())
+                for d in lead.docs { parts.push(d) }
+            }
+            parts.push(ctx.arena.hard_line())
+        }
+        parts.push(fmt_attr(mut ctx, a))
+        let next_at = if i + 1u64 < attrs.len() {
+            attrs[i + 1u64].span.lo
+        } else if head_lo > a.span.hi {
+            head_lo
+        } else { a.span.hi }
+        if ctx.trailing_comment(a.span.hi, next_at) is Option.Some(tc) {
+            parts.push(tc)
+        }
+        prev_hi = a.span.hi
+    }
+    if head_lo > prev_hi {
+        let lead = ctx.leading_comments(head_lo, prev_hi, false)
+        if lead.has_any {
+            parts.push(ctx.arena.hard_line())
+            for d in lead.docs { parts.push(d) }
+        }
+    }
+    parts.push(ctx.arena.hard_line())
 }
 
 priv fn fmt_enum_variants(
@@ -1582,19 +1650,20 @@ priv fn fmt_enum_variants(
 
 priv fn fmt_one_variant(mut ctx: FmtCtx, v: blood.SurfaceVariant) -> dprint.blood.doc.DocId {
     let parts: Vec<dprint.blood.doc.DocId> = Vec.new<dprint.blood.doc.DocId>()
-    for a in v.attrs {
-        parts.push(fmt_attr(mut ctx, a))
-        parts.push(ctx.arena.hard_line())
+    let head_lo = match v.vis_span {
+        Option.Some(sp) => sp.lo,
+        Option.None => v.span.lo,
     }
+    emit_decl_attrs(mut ctx, v.attrs, v.span.lo, head_lo, mut parts)
     parts.push(ctx.vis_doc(v.vis))
     parts.push(ctx.arena.text(v.name))
     if v.fields.len() > 0u64 {
         if ctx.tree.notes.positional_variants.contains(v.span.lo) {
             let open = ctx.find_punct_in(
-                v.span.lo,
+                head_lo,
                 v.span.hi,
                 blood.Punct.LParen,
-            ) ?? blood.TextSpan { lo: v.span.lo, hi: v.span.lo }
+            ) ?? blood.TextSpan { lo: head_lo, hi: head_lo }
             let close_lo = if v.span.hi > 0u32 { v.span.hi - 1u32 } else { v.span.hi }
             let entries: Vec<ListEntry> = Vec.with_capacity<ListEntry>(v.fields.len())
             let leads: Vec<LeadingComments> = Vec.with_capacity<LeadingComments>(v.fields.len())
@@ -1634,10 +1703,10 @@ priv fn fmt_one_variant(mut ctx: FmtCtx, v: blood.SurfaceVariant) -> dprint.bloo
             )
         } else {
             let open = ctx.find_punct_in(
-                v.span.lo,
+                head_lo,
                 v.span.hi,
                 blood.Punct.LBrace,
-            ) ?? blood.TextSpan { lo: v.span.lo, hi: v.span.lo }
+            ) ?? blood.TextSpan { lo: head_lo, hi: head_lo }
             parts.push(ctx.arena.text(" "))
             parts.push(fmt_struct_fields(mut ctx, v.fields, open.hi, v.span.hi - 1u32, false))
         }

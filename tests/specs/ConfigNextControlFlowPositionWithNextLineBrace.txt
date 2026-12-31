@@ -54,8 +54,7 @@ pub fn allman(x: i64, xs: [i64], opt: Option<i64>) -> i64
         }
         else
         {
-            try
-            {
+            try {
                 p
             }
             catch

@@ -1,5 +1,7 @@
 == trait with generics, required and default methods ==
 pub trait Container<T: ?Discard = u64> {
+    @inline
+    /// Doc after trait member attribute.
     pub fn len(this: Self) -> u64;
 
     pub fn is_empty(this: Self) -> bool {
@@ -9,6 +11,8 @@ pub trait Container<T: ?Discard = u64> {
 
 [expect]
 pub trait Container<T: ?Discard = u64> {
+    @inline
+    /// Doc after trait member attribute.
     pub fn len(this: Self) -> u64
 
     pub fn is_empty(this: Self) -> bool {

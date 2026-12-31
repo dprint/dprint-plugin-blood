@@ -47,3 +47,59 @@ pub linear enum Message<T = str> {
         retries: u32 = 0,
     },
 }
+
+== member doc comments after and between attributes ==
+pub struct Documented {
+    @align(8)
+    /// Alignment-annotated field doc.
+    priv raw: u64,
+    @first
+    /// Doc between attributes.
+    @second
+    /// Doc after second attribute.
+    pub count: u32 = 0,
+}
+
+pub enum DocEnum {
+    @cold
+    /// Doc after variant attribute.
+    priv Rare(u64),
+    @tag(1)
+    /// Positional variant with parenthesized attr.
+    Tagged(u64),
+    @attr(Point { a: 1 })
+    /// Braced variant with braced attr.
+    Braced {
+        @align(8)
+        /// Variant field doc after attr.
+        x: u64,
+    },
+}
+
+[expect]
+pub struct Documented {
+    @align(8)
+    /// Alignment-annotated field doc.
+    priv raw: u64,
+    @first
+    /// Doc between attributes.
+    @second
+    /// Doc after second attribute.
+    pub count: u32 = 0,
+}
+
+pub enum DocEnum {
+    @cold
+    /// Doc after variant attribute.
+    priv Rare(u64),
+    @tag(1)
+    /// Positional variant with parenthesized attr.
+    Tagged(u64),
+    @attr(Point { a: 1 })
+    /// Braced variant with braced attr.
+    Braced {
+        @align(8)
+        /// Variant field doc after attr.
+        x: u64,
+    },
+}

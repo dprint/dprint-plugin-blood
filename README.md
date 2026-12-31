@@ -65,7 +65,7 @@ Range formatting is supported, and files with syntax errors report the line and 
 
 The plugin is implemented in Blood (`src/doc/`, `src/fmt/`, `src/plugin/`) and uses Blood's canonical parser programmatically extracted and patched from the `vendor/blood` git submodule (`scripts/sync_parser.ts`) to expose comments, shebangs, BOMs, token streams, and un-desugared syntax metadata.
 
-Prerequisites: Blood `0.0.20`, Clang, LLD (`wasm-ld`), and Deno.
+Prerequisites: Blood `0.0.28`, Clang, LLD (`wasm-ld`), and Deno.
 
 ```sh
 # initialize the upstream Blood submodule

@@ -153,3 +153,131 @@ pub fn disambiguate(opt: Option<i64>, x: i64) -> i64 {
     || 2
     0
 }
+
+== top-level or-pattern in let, header patterns, provide in contracts, and try/fail identifiers ==
+pub fn header_patterns(x: Empty, e: E, opt: Option<i64>) -> i64
+    requires x is Empty {} {
+    let .None | .Some(0) = opt else { return 0 }
+    while e is E.V { a, } == true {
+        break
+    }
+    match e is E.V { a, } == true {
+        true => 1,
+        false => 2,
+    }
+}
+
+pub fn contract_shorthand(e: E) -> i64
+    requires e is E.V { a, } == true
+    ensures true
+{
+    1
+}
+
+pub fn contract_provide() -> i64
+    requires provide {
+        VeryLongLayerAlpha,
+        VeryLongLayerBeta,
+        VeryLongLayerGamma,
+    } { check() }
+{
+    1
+}
+
+prop "guard_patterns"(e: E) where e is E.V { a, } == true {
+    assert true
+}
+
+pub fn try_and_fail_as_idents(try: i64, fail: bool, y: i64) -> i64 {
+    let sub = try
+        - y
+    let bor = try
+        | y
+    if fail
+    {
+        sub + bor
+    } else {
+        while fail
+        {
+            break
+        }
+        for i in 0..try
+        {
+            let _ = i
+        }
+        match try
+        {
+            0 => 1,
+            _ => 2,
+        }
+    }
+}
+
+prop "try_guard"(try: bool) where try
+{
+    assert try
+}
+
+[expect]
+pub fn header_patterns(x: Empty, e: E, opt: Option<i64>) -> i64
+    requires x is Empty {} {
+    let .None | .Some(0) = opt else { return 0 }
+    while e is E.V { a, } == true {
+        break
+    }
+    match e is E.V { a, } == true {
+        true => 1,
+        false => 2,
+    }
+}
+
+pub fn contract_shorthand(e: E) -> i64
+    requires e is E.V { a, } == true
+    ensures true
+{
+    1
+}
+
+pub fn contract_provide() -> i64
+    requires provide {
+        VeryLongLayerAlpha,
+        VeryLongLayerBeta,
+        VeryLongLayerGamma,
+    } { check() }
+{
+    1
+}
+
+prop "guard_patterns"(e: E) where e is E.V { a, } == true {
+    assert true
+}
+
+pub fn try_and_fail_as_idents(try: i64, fail: bool, y: i64) -> i64 {
+    let sub = try
+        - y
+    let bor = try
+        | y
+    if fail
+    {
+        sub + bor
+    } else {
+        while fail
+        {
+            break
+        }
+        for i in 0..try
+        {
+            let _ = i
+        }
+        match try
+        {
+            0 => 1,
+            _ => 2,
+        }
+    }
+}
+
+prop "try_guard"(try: bool) where try
+{
+    assert try
+}
