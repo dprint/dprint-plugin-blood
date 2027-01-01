@@ -109,3 +109,21 @@ pub fn very_long_function_name(
 {
     first_parameter + second_parameter + third_parameter + fourth_parameter
 }
+
+== preserves empty attribute parentheses and inner comments ==
+@tag(  )
+@custom(
+    // inner note
+)
+pub fn annotated(@flag() x: u64) -> u64 {
+    x
+}
+
+[expect]
+@tag()
+@custom(
+    // inner note
+)
+pub fn annotated(@flag() x: u64) -> u64 {
+    x
+}

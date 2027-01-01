@@ -76,3 +76,15 @@ pub bundle Host = {
     std.sys.Env,
 }
 pub layer LegacyBundle = { Clock.Fixed, Logger.Null }
+
+== sealed service ==
+@sealed
+pub service Vault {
+    pub fn read() -> u64;
+}
+
+[expect]
+@sealed
+pub service Vault {
+    pub fn read() -> u64
+}
