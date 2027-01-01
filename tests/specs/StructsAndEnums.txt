@@ -103,3 +103,15 @@ pub enum DocEnum {
         x: u64,
     },
 }
+
+== sealed struct ==
+@sealed
+pub struct Token {
+    pub id: u64
+}
+
+[expect]
+@sealed
+pub struct Token {
+    pub id: u64,
+}

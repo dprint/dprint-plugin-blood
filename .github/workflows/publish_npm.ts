@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run -A
 import { job, workflow } from "jsr:@david/gagen@^0.5.0";
 
-const bloodVersion = "0.0.28";
+const bloodVersion = "0.0.30";
 
 const npmJob = job("npm", {
   name: "publish-npm",

@@ -2,7 +2,7 @@
 import { conditions, job, step, workflow } from "jsr:@david/gagen@^0.5.0";
 
 const pluginName = "blood";
-const bloodVersion = "0.0.28";
+const bloodVersion = "0.0.30";
 const wasmPath = `target/dprint_plugin_${pluginName}.wasm`;
 
 const isTag = conditions.isTag();

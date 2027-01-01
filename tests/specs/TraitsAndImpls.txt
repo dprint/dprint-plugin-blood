@@ -39,3 +39,11 @@ impl<T: ?Discard + Eq> Eq for Box<T> {
 
 @derive
 impl<T: Eq> Eq for Pair<T>;
+
+== sealed trait ==
+@sealed
+pub trait Marker {}
+
+[expect]
+@sealed
+pub trait Marker {}

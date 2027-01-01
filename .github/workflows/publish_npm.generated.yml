@@ -21,7 +21,7 @@ jobs:
         run: |-
           sudo apt-get update
           sudo apt-get install -y clang lld
-          sh vendor/blood/tools/install/install.sh --version 0.0.28
+          sh vendor/blood/tools/install/install.sh --version 0.0.30
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Build release
         run: blood build dprint_plugin_blood --cdylib --target wasm32-unknown-unknown --opt z -o target/dprint_plugin_blood.wasm

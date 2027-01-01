@@ -625,7 +625,7 @@ pub fn fmt_item(
 
 priv fn fmt_attr(mut ctx: FmtCtx, attr: blood.SurfaceAttr) -> dprint.blood.doc.DocId {
     let head = ctx.arena.text_owned("@${attr.path}")
-    if attr.args.len() == 0u64 {
+    if !attr.has_parens && attr.args.len() == 0u64 {
         return head
     }
     let open = ctx.find_punct_in(attr.span.lo, attr.span.hi, blood.Punct.LParen) ?? blood.TextSpan {
